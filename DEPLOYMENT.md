@@ -105,6 +105,52 @@ These are not preferences; each one is a way for this to go wrong in public.
   pauses before the next model-dependent phase. With it ON, a run uses BYOK or
   the configured shared free route; it never silently chooses Anthropic.
 
+## The database (Neon)
+
+Neon is ordinary PostgreSQL 18, so nothing in the schema needs special
+treatment. Two things about it do change how this app connects.
+
+**Use the right one of the two connection strings.** Neon gives a *pooled*
+host (the endpoint id ends in `-pooler`) and a *direct* one without it.
+
+| | string | why |
+|---|---|---|
+| the running app | **pooled** | it opens a connection per operation; PgBouncer in transaction mode is what that pattern wants |
+| `tools/migrate_to_postgres.py` | **direct** | a bulk copy wants one continuous session, and Neon names schema migrations as direct-only work |
+
+The pooled endpoint does not support `SET`/`RESET`, `LISTEN`/`NOTIFY` or
+session-level advisory locks. This app uses none of them, and its
+`BEGIN IMMEDIATE` becomes a plain `BEGIN`, which transaction mode allows.
+
+**Keep `sslmode` in the URL.** Neon rejects connections that are not TLS. Its
+console hands out `?sslmode=require&channel_binding=require`; Neon recommends
+`sslmode=verify-full` where the client supports it.
+
+```
+DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.REGION.aws.neon.tech/DBNAME?sslmode=require
+```
+
+**Scale-to-zero is on by default** — five minutes idle and the compute
+suspends, so the first query afterwards waits for it to wake (a few hundred
+milliseconds, plus network). `memory/database.py` appends
+`connect_timeout=15` to the URL when it does not already set one, so that wait
+fails fast and loudly instead of hanging for the OS default. On the Free plan
+suspension cannot be turned off.
+
+### Moving the existing SQLite database across
+
+Run this once, from a machine that can read the SQLite file. It opens the
+source read-only and never writes to it, and it skips rows whose primary or
+unique key is already present, so running it twice is safe.
+
+```bash
+export DATABASE_URL='postgresql://USER:PASSWORD@ep-xxxx.REGION.aws.neon.tech/DBNAME?sslmode=require'   # direct, no -pooler
+python -m tools.migrate_to_postgres --source data/db/research.db
+```
+
+It prints a per-table count of rows copied and rows skipped. Compare that
+against the source before pointing the application at Neon.
+
 ## The application
 
 ```bash

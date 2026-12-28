@@ -225,13 +225,22 @@ class NoteDB:
         a migration's decision to make.
         """
         if conn.postgres:
+            # A database created from the CREATE TABLE above already has the
+            # key, under a name PostgreSQL chose. Adding a second one with our
+            # own name would not fail, it would just be checked twice forever.
+            already = conn.execute(
+                "SELECT 1 FROM information_schema.table_constraints "
+                "WHERE table_schema = current_schema() AND table_name = 'research_artifacts' "
+                "AND constraint_type = 'FOREIGN KEY'").fetchone()
+            if already:
+                return
             try:
                 conn.execute(
                     "ALTER TABLE research_artifacts ADD CONSTRAINT research_artifacts_session_fkey "
                     "FOREIGN KEY (session_id) REFERENCES research_sessions(session_id)")
                 conn.commit()
             except Exception:
-                conn.rollback()  # already present, or orphans block it
+                conn.rollback()  # orphaned rows block it; they are kept, see below
             return
 
         if conn.execute("PRAGMA foreign_key_list(research_artifacts)").fetchall():

@@ -16,6 +16,9 @@ from typing import Any, Iterable
 import config
 
 
+CONNECT_TIMEOUT_S = 15
+
+
 class DatabaseConfigurationError(RuntimeError):
     pass
 
@@ -110,6 +113,7 @@ class CursorAdapter:
 
 
 _QMARK = re.compile(r"\?")
+_GROUP_CONCAT = re.compile(r"GROUP_CONCAT\s*\(([^()]*)\)", re.I)
 
 
 class ConnectionAdapter:
@@ -157,6 +161,9 @@ class ConnectionAdapter:
             )
         sql = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", sql,
                      flags=re.I)
+        # SQLite's GROUP_CONCAT joins on "," by default; PostgreSQL has no such
+        # function and STRING_AGG makes the separator explicit.
+        sql = _GROUP_CONCAT.sub(lambda m: f"STRING_AGG({m.group(1)}, ',')", sql)
         sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, flags=re.I)
         if "INSERT OR IGNORE" in upper and "ON CONFLICT" not in upper:
             sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
@@ -165,6 +172,11 @@ class ConnectionAdapter:
         if upper.startswith("INSERT INTO DEGRADATIONS") or upper.startswith("INSERT INTO REPAIR_ATTEMPTS"):
             if "RETURNING" not in upper:
                 sql = sql.rstrip().rstrip(";") + " RETURNING id"
+        # A literal % in SQL — a LIKE pattern — is psycopg's placeholder
+        # marker, so it has to be doubled. This runs BEFORE ? becomes %s, or
+        # it would double the placeholders we just wrote. ConnectionAdapter
+        # always passes a parameter tuple, so psycopg always undoubles them.
+        sql = sql.replace("%", "%%")
         return _QMARK.sub("%s", sql)
 
     def execute(self, sql: str, parameters: Iterable[Any] | None = None):
@@ -199,7 +211,13 @@ class ConnectionAdapter:
 def connect(db_path: Path | str | None = None, *, autocommit: bool = False) -> ConnectionAdapter:
     if using_postgres(db_path):
         psycopg = _postgres_module()
-        conn = psycopg.connect(database_url(), autocommit=autocommit)
+        url = database_url()
+        # Neon and other serverless Postgres suspend an idle compute, so the
+        # first connection after a quiet spell has to wait for it to wake.
+        # Without a timeout that wait is the OS default, minutes long.
+        if "connect_timeout=" not in url:
+            url += ("&" if "?" in url else "?") + f"connect_timeout={CONNECT_TIMEOUT_S}"
+        conn = psycopg.connect(url, autocommit=autocommit)
         return ConnectionAdapter(conn, True)
 
     path = Path(db_path) if db_path is not None else Path(config.SQLITE_PATH)

@@ -8,18 +8,15 @@ stored in the process-wide ``ui_settings.json`` on a multi-user host.
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_model_preferences (

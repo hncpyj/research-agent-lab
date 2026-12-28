@@ -160,13 +160,23 @@ def _shortlist(indicators: list[dict], question: dict, limit: int) -> tuple[list
     """
     if limit <= 0 or len(indicators) <= limit:
         return indicators, 0
-    words = {w for w in re.findall(r"[a-z]{4,}", (question.get("text") or "").lower())}
+    text = (question.get("text") or "").lower()
+    words = {w for w in re.findall(r"[a-z]{4,}", text)}
+    # An indicator the question names has to survive the shortlist. The word
+    # scan alone cannot see such a name: it takes runs of four or more letters,
+    # so a code carrying digits or short parts scores nothing. A question about
+    # "co2_per_gdp" scored zero on the indicator of that exact name while
+    # co2_per_unit_energy scored one, for the word "unit" -- the dataset's
+    # headline columns were dropped and every hypothesis built on them came
+    # back untestable.
+    named = set(re.findall(r"[a-z][a-z0-9_]*", text))
 
     def rank(ind: dict) -> tuple:
-        name = f"{ind['code']} {ind['meaning']}".lower()
+        code = ind["code"].lower()
+        name = f"{code} {ind['meaning']}".lower()
         hits = sum(1 for w in words if w in name or w.rstrip("s") in name)
         coverage = ind["n_countries"] * max(ind["median_years_per_country"], 1)
-        return (-hits, -coverage, ind["code"])
+        return (0 if code in named else 1, -hits, -coverage, ind["code"])
 
     ordered = sorted(indicators, key=rank)
     return sorted(ordered[:limit], key=lambda i: i["code"]), len(indicators) - limit

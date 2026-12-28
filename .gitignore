@@ -31,6 +31,8 @@ data/datasets/
 data/removed/
 data/ui_settings.json
 data/api_key_secret
+data/session_secret
+/.local-account-preview-*/
 
 # Generated experiment code and runtime artifacts
 experiments/

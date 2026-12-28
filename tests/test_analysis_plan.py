@@ -8,12 +8,15 @@ other, and a correlation of a statistic with itself.
 """
 from agents.analysis_plan import (
     _both_can_hold,
+    allowed_values,
     evaluate_rule,
+    hypothesis_variables,
     parse_plan,
     parse_rule,
     render_plan,
     validate_plan,
 )
+from tools.analysis_blocks import describe_menu
 
 AREA = [{"code": "RESIDENCEAREATYPE_URB", "meaning": "Urban"}, {"code": "RESIDENCEAREATYPE_RUR", "meaning": "Rural"},
         {"code": "RESIDENCEAREATYPE_TOTL", "meaning": "Total"}]
@@ -111,6 +114,81 @@ def test_valid_class_comparison_with_within_country_difference():
             "pair_y=Dim1:RESIDENCEAREATYPE_URB,RESIDENCEAREATYPE_RUR; stat_y=slope\n"
             "SUPPORT_IF: difference > 0 AND ci_low > 0\nREJECT_IF: ci_high < 0\nTHREATS: -")
     assert _validated(text)["H3.T1"]["problems"] == []
+
+
+PANEL_AUDIT = {
+    "indicators": [
+        {"code": "co2", "meaning": "annual CO2 emissions", "unit": "tonnes", "splits": {}},
+        {"code": "co2_per_gdp", "meaning": "CO2 per unit of GDP", "unit": "kg per $", "splits": {}},
+    ],
+    "groups": {},
+}
+PANEL_HYPOTHESIS = {"id": "H1", "testable": True, "rows": [
+    {"concept": "total emissions", "variable": "co2", "kind": "indicator", "problem": ""},
+    {"concept": "emissions intensity", "variable": "co2_per_gdp", "kind": "indicator", "problem": ""},
+]}
+
+
+def _panel_variables():
+    return hypothesis_variables(PANEL_HYPOTHESIS, PANEL_AUDIT)
+
+
+def test_a_panel_with_no_splits_is_not_offered_blocks_that_compare_two():
+    """Session 20ea24d8: OWID CO2 is a country-year panel with no categorical
+    dimension, yet the menu offered paired_difference and group_comparison, and
+    the model filled their required selectors from the question's prose."""
+    offered = {line.split(":")[0][2:] for line in describe_menu(_panel_variables()).splitlines()
+               if line.startswith("- ")}
+    assert offered == {"series_trend", "trajectory_class", "trajectory_group_comparison",
+                       "correlation", "panel_fe_regression"}
+
+
+def test_the_whole_menu_is_still_listed_when_no_hypothesis_is_given():
+    menu = describe_menu()
+    assert all(name in menu for name in ("paired_difference", "group_comparison", "series_trend"))
+
+
+def test_a_hypothesis_with_splits_keeps_the_blocks_that_use_them():
+    """Negative control: the WHO fixture declares a split and a group, so nothing is withheld."""
+    menu = describe_menu(hypothesis_variables(HYPOTHESIS, AUDIT))
+    assert "paired_difference" in menu and "group_comparison" in menu
+
+
+def test_the_menu_says_how_many_values_a_parameter_wants():
+    """`classes:classes` alone made the 8b write a single class; the help says two."""
+    menu = describe_menu(_panel_variables())
+    assert "classes:classes (two of rising, stalled, reversed, saturated, not_rising)" in menu
+    assert "window?:int (years in the recent window)" in menu
+
+
+def test_a_panel_with_no_splits_is_told_so_rather_than_left_to_guess():
+    allowed = allowed_values(_panel_variables())
+    assert "no value exists" in allowed
+    assert "- indicator / indicator_x / indicator_y: co2" in allowed
+
+
+def test_percentage_only_parameters_are_withheld_when_no_indicator_is_a_percentage():
+    menu = describe_menu(_panel_variables())
+    assert "saturation" not in menu and "exclude_at_or_above" not in menu
+    assert "saturation" in describe_menu(hypothesis_variables(HYPOTHESIS, AUDIT))     # CLEAN is a %
+
+
+def test_an_optional_parameter_written_as_none_is_an_omission_not_a_bad_value():
+    """The 8b writes `saturation=None` for an optional parameter it declined."""
+    text = ("TEST: H3.T1\nCOMPARES: x\nBLOCK: trajectory_class\n"
+            "PARAMS: indicator=CLEAN; threshold=0.25; saturation=None\n"
+            "SUPPORT_IF: share_rising > 0.5\nREJECT_IF: share_rising <= 0.5\nTHREATS: -")
+    test = _validated(text)["H3.T1"]
+    assert test["problems"] == []
+    assert "saturation" not in test["params"]
+
+
+def test_a_required_parameter_written_as_none_is_still_rejected():
+    """Negative control: dropping "None" must not quietly excuse a required parameter."""
+    text = ("TEST: H3.T1\nCOMPARES: x\nBLOCK: series_trend\n"
+            "PARAMS: indicator=None\n"
+            "SUPPORT_IF: share_rising_ci > 0.5\nREJECT_IF: share_rising_ci <= 0.5\nTHREATS: -")
+    assert _validated(text)["H3.T1"]["problems"] != []
 
 
 def test_rules_evaluate_and_missing_outputs_are_undetermined():

@@ -23,6 +23,7 @@ import re
 import secrets
 import sys
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -33,7 +34,7 @@ from memory.note_db import NoteDB
 from ui.runner import SessionRunner
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -953,7 +954,8 @@ async def environment(request: Request):
         "request_interval_s": [config.REQUEST_INTERVAL_MIN_S, config.REQUEST_INTERVAL_MAX_S],
         "dataset_max_mb": config.DATASET_MAX_MB,
         "dataset_allowed_hosts": config.DATASET_ALLOWED_HOSTS,
-        "paths": {"database": str(config.SQLITE_PATH), "experiments": str(config.EXPERIMENTS_DIR),
+        "paths": {"database": "postgresql" if config.DATABASE_URL else str(config.SQLITE_PATH),
+                  "experiments": str(config.EXPERIMENTS_DIR),
                   "datasets": str(config.DATASETS_DIR), "data": str(config.DATA_DIR)},
     }
 
@@ -1030,6 +1032,7 @@ _OPEN_PATHS = {
     "/reset-password", "/app", "/favicon.ico", "/health",
     "/api/access/state", "/api/login", "/api/auth/login", "/api/auth/logout",
     "/api/auth/me", "/api/auth/verify",
+    "/api/auth/google/start", "/api/auth/google/callback",
     "/api/auth/resend-verification", "/api/auth/password/forgot",
     "/api/auth/password/reset",
 }
@@ -1043,6 +1046,7 @@ _ACCOUNT_OPEN_PATHS = {
     "/reset-password", "/app", "/favicon.ico", "/health",
     "/api/access/state", "/api/login", "/api/logout",
     "/api/auth/signup", "/api/auth/login", "/api/auth/logout", "/api/auth/me",
+    "/api/auth/google/start", "/api/auth/google/callback",
     "/api/auth/verify", "/api/auth/resend-verification",
     "/api/auth/password/forgot", "/api/auth/password/reset",
 }
@@ -1207,7 +1211,8 @@ async def _session_ownership(request: Request, call_next):
 async def access_state(request: Request):
     """Whether a token is needed here, and whether this browser has one."""
     from ui.access import locked
-    return {"locked": locked(), "signed_in": _signed_in(request)}
+    return {"locked": locked(), "signed_in": _signed_in(request),
+            "google_sign_in": config.google_oauth_configured()}
 
 
 @app.post("/api/login")
@@ -1315,6 +1320,59 @@ async def account_login(req: AccountRequest, request: Request):
     response = Response(content=json.dumps({"status": "ok", "user": user.as_dict()}),
                         media_type="application/json")
     _set_account_cookie(response, user, request)
+    return response
+
+
+@app.get("/api/auth/google/start", include_in_schema=False)
+async def google_sign_in_start(request: Request):
+    """Send the browser to Google, keeping the state and PKCE verifier here."""
+    from memory import google_oauth
+
+    try:
+        url, cookie = google_oauth.start()
+    except google_oauth.GoogleAuthError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    response = RedirectResponse(url, status_code=303)
+    # strict: this cookie is only ever read on the callback, which the browser
+    # reaches as a top-level navigation from Google — lax would also do, but
+    # nothing here needs it sent on any other cross-site request.
+    response.set_cookie(google_oauth.STATE_COOKIE, cookie, httponly=True, samesite="lax",
+                        secure=_over_https(request), max_age=google_oauth.STATE_TTL_S,
+                        path="/api/auth/google")
+    return response
+
+
+@app.get("/api/auth/google/callback", include_in_schema=False)
+async def google_sign_in_callback(request: Request, code: str = "", state: str = "",
+                                  error: str = ""):
+    """
+    Where Google returns. Signs the person in and lands them in the app.
+
+    Failures go back to the sign-in screen with a message rather than a JSON
+    error: whoever is here is looking at a browser page, not calling an API.
+    """
+    from memory import accounts, google_oauth, oauth
+
+    def _back(message: str) -> Response:
+        failed = RedirectResponse(
+            f"/login?error={urllib.parse.quote(message)}", status_code=303)
+        failed.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google")
+        return failed
+
+    if error:
+        return _back("Google sign-in was cancelled.")
+    try:
+        identity = google_oauth.finish(code, state, request.cookies.get(google_oauth.STATE_COOKIE))
+        user = oauth.sign_in(oauth.GOOGLE, identity["subject"], identity["email"],
+                             identity["email_verified"])
+    except (google_oauth.GoogleAuthError, accounts.AccountError) as exc:
+        logger.info("Google sign-in refused: %s", exc)
+        return _back(str(exc))
+
+    response = RedirectResponse("/app", status_code=303)
+    response.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google")
+    _set_account_cookie(response, user, request)
+    logger.info("Google sign-in for %s", user.email)
     return response
 
 
@@ -1536,7 +1594,8 @@ async def dashboard(request: Request):
     enabled, _, _ = _account_inference_defaults(user_id)
     backups = [] if config.HOSTED else list_backups()
     db_bytes = (Path(config.SQLITE_PATH).stat().st_size
-                if not config.HOSTED and Path(config.SQLITE_PATH).exists() else 0)
+                if not config.DATABASE_URL and not config.HOSTED
+                and Path(config.SQLITE_PATH).exists() else 0)
 
     critical = 0
     for s in sessions:

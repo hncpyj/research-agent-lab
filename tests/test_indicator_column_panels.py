@@ -123,6 +123,34 @@ def test_a_wide_dataset_is_cut_to_the_indicators_the_question_is_about(tmp_path)
     assert any("cannot be written from this memo" in l for l in audit["limits"])
 
 
+def test_an_indicator_the_question_names_survives_the_shortlist(tmp_path):
+    """
+    Regression for session 20ea24d8 (2026-10-27). The question named co2 and
+    co2_per_gdp; the word scan takes runs of four or more letters, so neither
+    name scored, co2_per_unit_energy scored on the word "unit", and the two
+    columns the study was about were cut from the memo. Every hypothesis then
+    came back untestable with "co2 is not an indicator code in the data".
+    """
+    wanted = ["co2", "co2_per_gdp"]
+    decoys = [f"co2_per_unit_metric_{i}" for i in range(20)]
+    columns = ["country", "iso_code", "year"] + wanted + decoys
+    rows = [",".join(columns)]
+    for year in (2000, 2001):
+        rows.append(f"France,FRA,{year}," + ",".join(["1.0"] * (len(wanted) + len(decoys))))
+    path = tmp_path / "wide.csv"
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    schema = DatasetSchema(url="u", files=["wide.csv"],
+                           columns=set(columns), values={"country": {"France"}})
+    audit = build_audit(
+        schema, path,
+        {"text": "Does CO2 emitted per unit of GDP (co2_per_gdp) fall while total CO2 (co2) rises?"},
+        max_indicators=3)
+
+    listed = [i["code"] for i in audit["indicators"]]
+    assert "co2" in listed and "co2_per_gdp" in listed
+
+
 def test_rows_with_no_country_code_are_never_treated_as_one_country(tmp_path):
     """
     pandas 2.x renders a missing code as the string "nan", which is three

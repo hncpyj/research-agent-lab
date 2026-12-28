@@ -444,7 +444,8 @@ Provider calls and local fallbacks are recorded with backend, token, timing, ret
 
 ## Data, privacy, and execution safety
 
-- Session state and versioned artifacts are stored in SQLite under `DATA_DIR`.
+- Session state and versioned artifacts are stored in PostgreSQL when
+  `DATABASE_URL` is set. SQLite under `DATA_DIR` remains the local-development fallback.
 - User-supplied provider keys stored by the application are encrypted at rest.
 - `.env`, local databases, raw experimental outputs, private notes, caches, and active run directories are excluded from version control.
 - Dataset downloads reject loopback and private-network targets.
@@ -465,7 +466,7 @@ Before staging changes, inspect the complete Git snapshot, not only the current 
 research-agent-lab/
 ├── agents/          research agents, protocol lifecycle, gates, manifests
 ├── docs/assets/     public README and architecture figures
-├── memory/          SQLite persistence, accounts, encrypted keys, provenance
+├── memory/          PostgreSQL/SQLite persistence, accounts, encrypted keys, provenance
 ├── models/          local and external-provider adapters
 ├── tools/           scholarly sources, analysis blocks, runners, logging
 ├── ui/              FastAPI application and working single-page interface
@@ -522,7 +523,7 @@ python main.py --session <session_id> --experiment
 python main.py --session <session_id> --run-experiment
 ```
 
-The Web UI and CLI share the same SQLite store and can resume the same session.
+The Web UI and CLI share the same configured database and can resume the same session.
 
 ---
 

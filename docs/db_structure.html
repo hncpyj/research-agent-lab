@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Agent DB</title>
+<meta name="claude:search" content="A reference page for the ResearchAgentLab SQLite schema: 22 tables grouped into the research pipeline, paper identity, accounts, model routing and run control. Two hand-drawn SVG diagrams show which links are enforced foreign keys and which are convention only, and where the unbuilt payment path would sit. Includes a full table listing with row counts. Also called a database schema map or ER diagram.">
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #16181d;
+    --muted: #6b7280;
+    --line: #d9dde3;
+    --panel: #f6f7f9;
+    --accent: #c2410c;
+    --ok: #0f766e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161a;
+      --fg: #e7e9ee;
+      --muted: #9aa2ae;
+      --line: #333842;
+      --panel: #1c1f25;
+      --accent: #fb923c;
+      --ok: #5eead4;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a; --fg: #e7e9ee; --muted: #9aa2ae;
+    --line: #333842; --panel: #1c1f25; --accent: #fb923c; --ok: #5eead4;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.01em; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 48px 0 10px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 8px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  figure { margin: 20px 0 0; }
+  figure svg { width: 100%; max-width: 100%; height: auto; display: block; }
+  figcaption { color: var(--muted); font-size: 13.5px; margin-top: 10px; }
+  .legend { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .swatch { width: 26px; height: 0; border-top: 2px solid currentColor; }
+  .swatch.dash { border-top-style: dashed; color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--panel); }
+  .card h3 { margin: 0 0 2px; font-size: 14px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
+  .card p { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  td { padding: 3px 0; vertical-align: top; }
+  td.n { text-align: right; color: var(--muted); width: 56px; font-variant-numeric: tabular-nums; }
+  .note { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; margin: 18px 0 0; }
+  .note strong { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>Research Agent — database structure</h1>
+  <p class="sub">SQLite at <code>data/db/research.db</code> · 22 tables · row counts as of 2026-12-28</p>
+
+  <h2>What is actually enforced</h2>
+
+  <figure>
+    <svg viewBox="0 0 1000 480" role="img"
+         aria-label="Entity diagram: research_sessions is the hub. Five tables declare a foreign key to it; research_artifacts, research_sessions.owner_id and projects.owner_id are linked by convention only, with no foreign key.">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+        </marker>
+        <marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+      <g fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect x="60"  y="70"  width="180" height="40" rx="7"/>
+        <rect x="60"  y="185" width="180" height="50" rx="7"/>
+        <rect x="330" y="185" width="215" height="50" rx="7" stroke-width="2.2"/>
+        <rect x="700" y="70"  width="240" height="40" rx="7"/>
+        <rect x="700" y="130" width="240" height="40" rx="7"/>
+        <rect x="700" y="190" width="240" height="40" rx="7"/>
+        <rect x="700" y="250" width="240" height="40" rx="7"/>
+        <rect x="700" y="310" width="240" height="40" rx="7"/>
+      </g>
+      <g fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4">
+        <rect x="60"  y="330" width="180" height="40" rx="7"/>
+        <rect x="700" y="400" width="240" height="40" rx="7"/>
+      </g>
+
+      <g font-size="13" fill="currentColor" font-family="ui-monospace, Menlo, Consolas, monospace">
+        <text x="150" y="95"  text-anchor="middle">account_tokens</text>
+        <text x="150" y="208" text-anchor="middle" font-size="14">users</text>
+        <text x="437" y="208" text-anchor="middle" font-size="14">research_sessions</text>
+        <text x="820" y="95"  text-anchor="middle">papers</text>
+        <text x="820" y="155" text-anchor="middle">hypotheses</text>
+        <text x="820" y="215" text-anchor="middle">experiment_code</text>
+        <text x="820" y="275" text-anchor="middle">experiment_runs</text>
+        <text x="820" y="335" text-anchor="middle">degradations</text>
+      </g>
+      <g font-size="13" fill="var(--accent)" font-family="ui-monospace, Menlo, Consolas, monospace">
+        <text x="150" y="355" text-anchor="middle">projects</text>
+        <text x="820" y="425" text-anchor="middle">research_artifacts</text>
+      </g>
+      <g font-size="11" fill="var(--muted)" font-family="ui-sans-serif, system-ui, sans-serif">
+        <text x="150" y="224" text-anchor="middle">2 rows</text>
+        <text x="437" y="225" text-anchor="middle">26 rows</text>
+        <text x="820" y="440" text-anchor="middle">191 rows</text>
+      </g>
+
+      <!-- enforced edges -->
+      <g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#a)">
+        <path d="M150,110 L150,180"/>
+        <path d="M700,90  L620,90  L620,210 L552,210"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1.4" fill="none">
+        <path d="M700,150 L620,150"/>
+        <path d="M700,210 L620,210"/>
+        <path d="M700,270 L620,270"/>
+        <path d="M700,330 L620,330"/>
+        <path d="M620,90 L620,330"/>
+      </g>
+
+      <!-- convention-only edges -->
+      <g stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4" fill="none" marker-end="url(#ad)">
+        <path d="M330,210 L248,210"/>
+        <path d="M150,330 L150,242"/>
+        <path d="M700,420 L437,420 L437,242"/>
+      </g>
+
+      <g font-size="11.5" fill="var(--muted)" font-family="ui-sans-serif, system-ui, sans-serif">
+        <text x="158" y="148">user_id</text>
+        <text x="634" y="83">session_id × 5</text>
+        <text x="289" y="200" text-anchor="middle">owner_id</text>
+        <text x="158" y="292">owner_id</text>
+        <text x="449" y="320">session_id</text>
+      </g>
+    </svg>
+    <figcaption>
+      Six tables declare a <code>FOREIGN KEY</code>; every other link between tables is a bare
+      <code>TEXT</code> column that happens to hold an id. <code>experiment_code</code> and
+      <code>experiment_runs</code> each declare a second key to <code>hypotheses</code> (not drawn).
+    </figcaption>
+    <div class="legend">
+      <span><i class="swatch"></i> FOREIGN KEY declared</span>
+      <span><i class="swatch dash"></i> linked by convention only</span>
+    </div>
+  </figure>
+
+  <p class="note">
+    <strong>research_artifacts is the odd one out.</strong> It holds the gate history — 191 rows,
+    the most consequential records in the database — and its <code>session_id</code> has no foreign
+    key. Delete a session and its artifacts stay behind as orphans, while every other child row is
+    covered.
+  </p>
+
+  <h2>Where payment would go</h2>
+
+  <figure>
+    <svg viewBox="0 0 1000 300" role="img"
+         aria-label="Diagram: users.plan feeds plan entitlements, which feed the hosted_runs quota check, which allows a run or returns 409. Below, a dashed box for payment provider, subscriptions and invoices is marked as not built, with a dashed arrow showing it would be what writes users.plan.">
+      <defs>
+        <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+        </marker>
+        <marker id="bd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+
+      <g fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect x="40"  y="48" width="180" height="52" rx="7"/>
+        <rect x="285" y="48" width="180" height="52" rx="7"/>
+        <rect x="530" y="48" width="180" height="52" rx="7"/>
+        <rect x="775" y="48" width="185" height="52" rx="7"/>
+      </g>
+      <g font-size="13" fill="currentColor" font-family="ui-monospace, Menlo, Consolas, monospace">
+        <text x="130" y="72" text-anchor="middle">users.plan</text>
+        <text x="375" y="72" text-anchor="middle">plans.PLANS</text>
+        <text x="620" y="72" text-anchor="middle">hosted_runs</text>
+        <text x="867" y="72" text-anchor="middle">run allowed</text>
+      </g>
+      <g font-size="11" fill="var(--muted)" font-family="ui-sans-serif, system-ui, sans-serif">
+        <text x="130" y="90" text-anchor="middle">free | researcher</text>
+        <text x="375" y="90" text-anchor="middle">entitlements</text>
+        <text x="620" y="90" text-anchor="middle">15 rows counted</text>
+        <text x="867" y="90" text-anchor="middle">or 409 over quota</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#b)">
+        <path d="M220,74 L277,74"/>
+        <path d="M465,74 L522,74"/>
+        <path d="M710,74 L767,74"/>
+      </g>
+
+      <rect x="285" y="196" width="675" height="56" rx="7" fill="none"
+            stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4"/>
+      <text x="622" y="220" text-anchor="middle" font-size="13.5" fill="var(--accent)"
+            font-family="ui-sans-serif, system-ui, sans-serif">payment provider · subscriptions · invoices</text>
+      <text x="622" y="238" text-anchor="middle" font-size="11.5" fill="var(--muted)"
+            font-family="ui-sans-serif, system-ui, sans-serif">not built — no integration, no tables</text>
+
+      <path d="M285,224 L130,224 L130,108" fill="none" stroke="var(--accent)"
+            stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#bd)"/>
+      <text x="140" y="170" font-size="11.5" fill="var(--muted)"
+            font-family="ui-sans-serif, system-ui, sans-serif">nothing writes this</text>
+    </svg>
+    <figcaption>
+      The entitlement path works end to end. The only missing piece is the write path into
+      <code>users.plan</code>: <code>GET /api/account/billing</code> returns a hardcoded
+      <code>{"subscription":{"status":"none"},"invoices":[]}</code>, so the Billing page renders but
+      reports nothing.
+    </figcaption>
+  </figure>
+
+  <h2>All 22 tables</h2>
+
+  <div class="grid">
+
+    <div class="card">
+      <h3>Research pipeline</h3>
+      <p>One session, its evidence and its gate history.</p>
+      <table>
+        <tr><td><code>research_sessions</code></td><td class="n">26</td></tr>
+        <tr><td><code>research_artifacts</code></td><td class="n">191</td></tr>
+        <tr><td><code>papers</code></td><td class="n">536</td></tr>
+        <tr><td><code>hypotheses</code></td><td class="n">36</td></tr>
+        <tr><td><code>experiment_code</code></td><td class="n">62</td></tr>
+        <tr><td><code>experiment_runs</code></td><td class="n">53</td></tr>
+        <tr><td><code>degradations</code></td><td class="n">234</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Paper identity</h3>
+      <p>Collapses the same work found through different sources.</p>
+      <table>
+        <tr><td><code>canonical_papers</code></td><td class="n">40</td></tr>
+        <tr><td><code>paper_occurrences</code></td><td class="n">40</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Accounts</h3>
+      <p>Sign-in, email verification, API access.</p>
+      <table>
+        <tr><td><code>users</code></td><td class="n">2</td></tr>
+        <tr><td><code>account_tokens</code></td><td class="n">5</td></tr>
+        <tr><td><code>ui_tokens</code></td><td class="n">1</td></tr>
+        <tr><td><code>projects</code></td><td class="n">0</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Model routing &amp; cost</h3>
+      <p>Records the model asked for and the one actually used.</p>
+      <table>
+        <tr><td><code>api_usage_log</code></td><td class="n">652</td></tr>
+        <tr><td><code>provider_route_events</code></td><td class="n">0</td></tr>
+        <tr><td><code>user_api_keys</code></td><td class="n">0</td></tr>
+        <tr><td><code>user_api_credentials</code></td><td class="n">0</td></tr>
+        <tr><td><code>user_model_preferences</code></td><td class="n">0</td></tr>
+        <tr><td><code>api_key_schema_migrations</code></td><td class="n">1</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Run control</h3>
+      <p>Crash recovery, quota, and pacing of outside sources.</p>
+      <table>
+        <tr><td><code>active_runs</code></td><td class="n">0</td></tr>
+        <tr><td><code>hosted_runs</code></td><td class="n">15</td></tr>
+        <tr><td><code>source_access</code></td><td class="n">8</td></tr>
+      </table>
+    </div>
+
+  </div>
+
+</main>
+</body>
+</html>

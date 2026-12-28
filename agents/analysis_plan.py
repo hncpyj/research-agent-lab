@@ -25,6 +25,7 @@ from router import TaskType
 from tools.analysis_blocks import BLOCKS, CLASSES, describe_menu, with_defaults
 
 _PERCENT_ONLY = {"saturation", "exclude_at_or_above"}
+_NOT_A_VALUE = {"none", "null", "n/a", "na", "-", ""}
 _RULE_TERM = re.compile(r"^\s*([a-z_]+)\s*(>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 
 _SYSTEM = ("You are a careful statistician writing a pre-registered analysis plan. You use only the "
@@ -96,6 +97,14 @@ def allowed_values(variables: dict) -> str:
     for col, codes in variables["groups"].items():
         for a, b in itertools.permutations(sorted(codes), 2):
             lines.append(f"- groups: {col}:{a},{b}")
+    # Saying nothing reads as "anything goes", and the model fills the gap from the
+    # question's prose. Name the absence instead.
+    if not variables["splits"]:
+        lines.append("- split / slice / slice_x / slice_y / pair: no value exists. This data has no "
+                     "categorical dimension, so no test may take one.")
+    if not variables["groups"]:
+        lines.append("- groups: no value exists. The only groups of countries available are the "
+                     "trajectory classes of trajectory_group_comparison.")
     return "\n".join(lines)
 
 
@@ -292,6 +301,13 @@ def validate_test(test: dict, variables: dict) -> list[str]:
         if p.required and p.name not in params:
             problems.append(f"missing required parameter {p.name}")
 
+    # An optional parameter spelled out as "None" means the model declined it;
+    # that is not a value to type-check, it is an omission.
+    for name in [n for n, raw in params.items()
+                 if raw.strip().lower() in _NOT_A_VALUE
+                 and (spec.param(name) is None or not spec.param(name).required)]:
+        del params[name]
+
     typed = {}
     indicators = variables["indicators"]
     for name, raw in params.items():
@@ -401,7 +417,7 @@ class PlanWriter:
         best, feedback = [], ""
         for _ in range(2):
             prompt = _PROMPT.format(hid=hypothesis["id"], statement=hypothesis["statement"],
-                                    variables=describe_variables(variables, audit), menu=describe_menu(),
+                                    variables=describe_variables(variables, audit), menu=describe_menu(variables),
                                     allowed=allowed_values(variables), example=example_test(hypothesis["id"], variables),
                                     feedback=feedback)
             raw = self._api.generate(prompt=prompt, system=_SYSTEM, task_type=TaskType.EXPERIMENT_DESIGN,

@@ -130,6 +130,51 @@ def test_deduplicate_merges_the_same_work_found_via_different_sources():
     assert [p.arxiv_id for p in out] == ["openalex:W1", "2101.00001"]
 
 
+def test_crossref_asks_its_own_api_for_the_date_bound():
+    with patch.object(crossref, "request_json", return_value={"message": {"items": []}}) as req:
+        crossref.search("sequence transduction", 20, published_before="2017-06-11")
+    assert "until-pub-date%3A2017-06-11" in req.call_args[0][1]
+
+
+def test_crossref_without_a_bound_sends_no_date_filter():
+    with patch.object(crossref, "request_json", return_value={"message": {"items": []}}) as req:
+        crossref.search("sequence transduction", 20)
+    assert "until-pub-date" not in req.call_args[0][1]
+
+
+def test_a_source_that_cannot_filter_by_date_is_filtered_here():
+    """Session b71562df asked for pre-June-2017 work and got 2018-2025 papers:
+    the stated scope never reached collection."""
+    returned = [_p("a", "In scope"), _p("b", "Too new", source="openreview")]
+    returned[0].year, returned[1].year = 2016, 2019
+    with patch.dict(sources.SEARCHERS, {"openreview": lambda q, n: returned}, clear=True):
+        papers, problems = sources.search_all("x", 5, sources=["openreview"],
+                                              published_before="2017-06-11")
+    assert [p.title for p in papers] == ["In scope"]
+    assert problems == {}
+
+
+def test_a_paper_with_no_known_year_is_not_counted_as_in_scope():
+    """Crossref returned records with year 0; an unknown date cannot be shown
+    to respect a cut-off."""
+    undated = _p("c", "Algorithm 1 : Generalized neural machine translation.", source="crossref")
+    undated.year = 0
+    with patch.dict(sources.SEARCHERS, {"crossref": lambda q, n, before=None: [undated]}, clear=True):
+        papers, problems = sources.search_all("x", 5, sources=["crossref"],
+                                              published_before="2017-06-11")
+    assert papers == []
+    assert "none published by 2017-06-11" in problems["crossref"]
+
+
+def test_without_a_bound_nothing_is_filtered_out():
+    """Negative control: the default path is unchanged."""
+    returned = [_p("a", "Old"), _p("b", "New")]
+    returned[0].year, returned[1].year = 2016, 2024
+    with patch.dict(sources.SEARCHERS, {"openreview": lambda q, n: returned}, clear=True):
+        papers, problems = sources.search_all("x", 5, sources=["openreview"])
+    assert len(papers) == 2 and problems == {}
+
+
 def test_google_scholar_is_not_a_source():
     """No official API and its terms prohibit automated queries."""
     assert not any("scholar.google" in name or name == "google_scholar" for name in sources.SEARCHERS)

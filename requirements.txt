@@ -20,6 +20,7 @@ pypdf>=4.0.0           # fallback
 
 # SQLite ORM (standard library sqlite3 is used directly; SQLAlchemy optional)
 # sqlalchemy>=2.0.0
+psycopg[binary]>=3.2.0  # PostgreSQL production database driver
 
 # Testing
 pytest>=8.0.0

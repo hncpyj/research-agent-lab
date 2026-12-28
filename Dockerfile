@@ -40,6 +40,7 @@ COPY docker-entrypoint.sh /usr/local/bin/researchagentlab-entrypoint
 RUN mkdir -p /data \
     && useradd --create-home --uid 10001 researcher \
     && chown -R researcher:researcher /data /app \
+    && sed -i 's/\r$//' /usr/local/bin/researchagentlab-entrypoint \
     && chmod 0755 /usr/local/bin/researchagentlab-entrypoint
 
 EXPOSE 8000

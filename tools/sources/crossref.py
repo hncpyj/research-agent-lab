@@ -13,12 +13,16 @@ SOURCE = "crossref"
 _BASE = "https://api.crossref.org/works"
 
 
-def search(query: str, limit: int) -> list[PaperRecord]:
+def search(query: str, limit: int, published_before: str | None = None) -> list[PaperRecord]:
     params = {
         "query.bibliographic": query,
         "rows": limit,
         "select": "DOI,title,author,issued,abstract,URL",
     }
+    if published_before:
+        # Crossref applies this server side, so the row budget is spent on
+        # work that is actually in scope rather than filtered away afterwards.
+        params["filter"] = f"until-pub-date:{published_before}"
     if config.CONTACT_EMAIL:
         params["mailto"] = config.CONTACT_EMAIL  # polite pool
     data = request_json(SOURCE, f"{_BASE}?{urllib.parse.urlencode(params)}")

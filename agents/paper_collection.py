@@ -61,10 +61,15 @@ class PaperCollectionAgent:
         self._deg = None  # set per-run in run(); see agents/degradation.py
 
     # ------------------------------------------------------------------
-    def run(self, topic: str, session_id: str) -> list[PaperRecord]:
+    def run(self, topic: str, session_id: str, published_before: str | None = None) -> list[PaperRecord]:
         """
         Full pipeline: keywords → fetch → embed → cluster → top-K.
         Returns the selected top-K PaperRecords.
+
+        `published_before` (ISO date) bounds the evidence base to work published
+        by that date. It is not read from the brief: a scope the user states in
+        prose is checked against their questions, but nothing yet applies it to
+        collection, so it has to be passed in deliberately.
         """
         from agents.degradation import DegradationLog
         self._deg = DegradationLog(self._ndb, session_id, notify=console.print)
@@ -81,7 +86,7 @@ class PaperCollectionAgent:
         all_papers: list[PaperRecord] = []
         problems: dict[str, str] = {}
         for kw in keywords[:3]:  # use up to 3 keyword variants
-            papers, kw_problems = search_all(kw)
+            papers, kw_problems = search_all(kw, published_before=published_before)
             all_papers.extend(papers)
             for source, reason in kw_problems.items():
                 problems.setdefault(source, reason)

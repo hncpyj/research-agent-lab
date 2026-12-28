@@ -18,12 +18,12 @@ throwing work away.
 from __future__ import annotations
 
 import logging
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,8 @@ class ProjectLimit(ProjectError):
         self.limit, self.active = limit, active
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS projects (
@@ -67,7 +65,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _row(row: sqlite3.Row) -> dict:
+def _row(row) -> dict:
     out = dict(row)
     out["archived"] = bool(out.get("archived_at"))
     return out
@@ -256,7 +254,7 @@ def summary(project_id: str, db_path: Path | None = None) -> dict:
                     f"SELECT SUM(cost_usd) total FROM api_usage_log WHERE session_id IN ({marks})",
                     ids).fetchone()
                 spend = row["total"] or 0.0
-            except sqlite3.OperationalError:       # a database from before per-session costs
+            except database.operational_errors():  # a database from before per-session costs
                 spend = 0.0
     finally:
         conn.close()

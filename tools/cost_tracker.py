@@ -5,13 +5,13 @@ and provides running totals.
 
 from __future__ import annotations
 
-import sqlite3
 import logging
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Optional
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class CostTracker:
 
     def __init__(self, db_path: Path | None = None) -> None:
         # Resolved now, not at import time — see the note in memory/note_db.py.
-        self._db_path = db_path if db_path is not None else config.SQLITE_PATH
+        self._db_path = db_path
         self._init_table()
 
     # ------------------------------------------------------------------
@@ -172,7 +172,6 @@ class CostTracker:
         """Recent non-secret routing provenance for one research session."""
         safe_limit = min(max(int(limit), 1), 200)
         with self._connect() as conn:
-            conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """
                 SELECT timestamp, task_type, provider, selected_model,
@@ -191,7 +190,6 @@ class CostTracker:
             return []
         safe_limit = min(max(int(limit), 1), 200)
         with self._connect() as conn:
-            conn.row_factory = sqlite3.Row
             if conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'research_sessions'"
             ).fetchone() is None:
@@ -289,7 +287,6 @@ class CostTracker:
         safe_offset = max(int(offset), 0)
         since = (datetime.utcnow() - timedelta(days=safe_days)).isoformat(timespec="seconds")
         with self._connect() as conn:
-            conn.row_factory = sqlite3.Row
             has_sessions = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'research_sessions'"
             ).fetchone()
@@ -383,11 +380,8 @@ class CostTracker:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=30000")
-        return conn
+    def _connect(self) -> database.ConnectionAdapter:
+        return database.connect(self._db_path)
 
     def _init_table(self) -> None:
         with self._connect() as conn:

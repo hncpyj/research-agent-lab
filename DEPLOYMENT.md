@@ -6,7 +6,7 @@ different kinds of program.
 | | What it is | Where it goes | Domain |
 |---|---|---|---|
 | `web/` | The public site: what this is, what it costs, where the source is. Static files after a build. | Any static host or CDN (Cloudflare Pages, Netlify, GitHub Pages) | `researchagentlab.com` |
-| everything else | The application: FastAPI, the pipeline, the database. Long-lived, stateful, holds websockets open for hours. | A container host with a persistent volume (Railway, Fly, Render, a VPS) | `app.researchagentlab.com` |
+| everything else | The application: FastAPI and the pipeline. Long-lived and holds websockets open for hours. | A container host (Railway, Fly, Render, a VPS) plus PostgreSQL | `app.researchagentlab.com` |
 
 ## Why they are not merged
 
@@ -30,7 +30,7 @@ So the split is by purpose, not by technology:
   styling job, not a rewrite.
 
 A static host cannot run the application: a research run is a background thread
-that lives for hours, writes to SQLite on disk and streams events over a
+that lives for hours, writes application state to PostgreSQL and streams events over a
 websocket. Cloudflare Pages, Vercel and the like are not that kind of host.
 
 ## Before letting anyone in
@@ -43,9 +43,10 @@ These are not preferences; each one is a way for this to go wrong in public.
    an explanation before anything executes. Turn it on only when the runner has
    its own isolated machine — that work has not been done yet, so hosted runs
    finish at the code and the user runs it themselves.
-2. **`DATA_DIR` is a mounted volume.** The database, the backups and the key
-   that decrypts stored API keys all live there. Without a volume, every deploy
-   quietly starts an empty product. Railway mounts volumes as root, so the
+2. **PostgreSQL and a persistent `DATA_DIR` are configured.** Set
+   `DATABASE_URL=postgresql://...` for application state. Papers, datasets,
+   experiment files, and removed-session bundles still live under `DATA_DIR`,
+   so mount it as a persistent volume. Railway mounts volumes as root, so the
    image entrypoint fixes the mount-point ownership and immediately drops to
    the unprivileged `researcher` user before starting Python.
 3. **`API_KEY_ENCRYPTION_KEY` is set in the environment** on any host whose
@@ -79,10 +80,10 @@ These are not preferences; each one is a way for this to go wrong in public.
 
 ## Limits to be honest about
 
-- **One instance only.** State is SQLite on one disk and runs are threads in
-  the process. Two instances against one volume will corrupt each other's
-  assumptions long before they share work. Scale by making the box bigger, and
-  do not turn on the host's autoscaling.
+- **One application instance only for now.** PostgreSQL supports concurrent
+  database clients, but active runners and websocket event queues still live
+  in process memory. Scale by making the box bigger until those are moved to a
+  shared job queue; do not turn on autoscaling yet.
 - **A restart ends the runs in flight.** They are recovered on the next start:
   the allowance place is returned, the session is told why it stopped, and the
   page offers to resume (`memory/runs.py`). Deploys are therefore cheap but not

@@ -42,6 +42,7 @@ class ResearchQuestion:
     feasibility_notes: str = ""
     novelty_notes: str = ""
     echoes_input: bool = False
+    novelty_mismatch: str = ""      # set when the cited verdict is not the real one
     compliance: str = "unchecked"   # "pass" | "fail" | "unchecked"
     compliance_notes: str = ""
 
@@ -339,6 +340,10 @@ VIOLATES: <one sentence copied exactly from USER CONSTRAINTS that this question 
 Rules:
 - MATCH must be copied exactly from AVAILABLE DATA. If nothing there provides it, write NONE —
   do not substitute a loosely related code.
+- VIOLATES is about what the question asks, not about how it would be run. Restrictions on
+  models, compute, budget, runtime, cost or data sources are conditions on the machinery and
+  no research question can violate them. Only a constraint on the subject matter — a topic,
+  population, period or outcome the user excluded — can be violated here.
 - MATCH names and VIOLATES quotes are checked programmatically."""
 
 _NONE_VALUES = {"", "none", "n/a", "na", "null", "-"}
@@ -712,6 +717,9 @@ def _verify_novelty_labels(
             continue  # can't tell which claim it means; don't guess
 
         if actual != cited:
+            rq.novelty_mismatch = (
+                f"cites {cited} as the validation verdict, but the actual result is {actual}"
+            )
             rq.novelty_notes = (
                 f"[Label corrected: cited {cited}, but validation result is {actual}] {note}"
             )
@@ -1401,7 +1409,8 @@ class GapAnalysisAgent:
             self._deg.record(
                 3, "research_question", "warn",
                 f"RQ {echoed} reuse the user's stated goals nearly word for word rather "
-                f"than deriving a question from the gap analysis — flagged, not blocked."
+                f"than deriving a question from the gap analysis — rejected by the "
+                f"integrity gate; a replacement is requested while rounds remain."
             )
 
         mislabeled = _verify_novelty_labels(questions, validation or [])
@@ -1410,6 +1419,8 @@ class GapAnalysisAgent:
                 3, "novelty_label", "warn",
                 "Research questions cited validation verdicts that don't match the "
                 "actual results: " + "; ".join(mislabeled)
+                + " — rejected by the integrity gate; a replacement is requested "
+                  "while rounds remain."
             )
         return questions
 
@@ -1494,6 +1505,7 @@ class GapAnalysisAgent:
                 continue
             last_round = questions
             self._check_compliance(questions, schema, constraints)
+            self._reject_on_integrity(questions)
 
             seen = {_normalize(q.text) for q in passed + unchecked}
             for q in questions:
@@ -1518,6 +1530,34 @@ class GapAnalysisAgent:
 
         shown = (passed + unchecked)[:5]
         return shown if shown else last_round
+
+    @staticmethod
+    def _reject_on_integrity(questions: list[ResearchQuestion]) -> None:
+        """
+        Fail a question that restates the user's goals or cites a validation
+        verdict that was never reached.
+
+        Both were detected and written into the run record before, but the
+        question still reached the user: a 2026-09-20 session shipped two
+        questions citing CONFIRMED_GAP when no claim held that verdict, and
+        the same restated question survived all three rounds. Detecting a
+        claim that does not trace back to its evidence and then showing it
+        anyway is the failure this system exists to stop, so the verdict is
+        now a rejection that is fed back like any other.
+        """
+        for q in questions:
+            reasons = []
+            if q.echoes_input:
+                reasons.append("restates the user's stated goals rather than deriving "
+                               "a question from the gap analysis")
+            if q.novelty_mismatch:
+                reasons.append(q.novelty_mismatch)
+            if not reasons:
+                continue
+            if q.compliance_notes:
+                reasons.append(q.compliance_notes)
+            q.compliance = "fail"
+            q.compliance_notes = "; ".join(reasons)
 
     def _load_declared_schema(self, session: dict):
         """Schema of the first dataset URL in the brief, or None (recorded)."""

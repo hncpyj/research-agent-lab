@@ -28,7 +28,6 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -36,6 +35,7 @@ from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -116,10 +116,8 @@ def normalize_gateway_url(value: str, *, hosted: bool | None = None) -> str:
     return urlunparse((parsed.scheme, parsed.netloc, "/v1", "", "", ""))
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_api_keys (
@@ -261,7 +259,7 @@ def hint_for(key: str) -> str:
     return f"••••{key[-4:]}"
 
 
-def _row_to_key(row: sqlite3.Row) -> StoredKey:
+def _row_to_key(row) -> StoredKey:
     base_url = ""
     if row["provider"] == "freellmapi":
         try:
@@ -278,7 +276,7 @@ def _row_to_key(row: sqlite3.Row) -> StoredKey:
     )
 
 
-def _selected_row(conn: sqlite3.Connection, user_id: str, provider: str):
+def _selected_row(conn: database.ConnectionAdapter, user_id: str, provider: str):
     return conn.execute(
         "SELECT * FROM user_api_credentials WHERE user_id = ? AND provider = ? AND enabled = 1 "
         "ORDER BY is_default DESC, created_at ASC, credential_id ASC LIMIT 1",

@@ -211,6 +211,11 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .login-box h1 svg { color: var(--accent-2); }
 .login-box p { font-size: 12.5px; color: var(--text-1); margin: 0; }
 .login-error { font-size: 12.5px; color: var(--red); min-height: 16px; }
+.account-or { display: flex; align-items: center; gap: 10px; margin: 2px 0;
+              font-size: 12px; color: var(--text-3); text-transform: lowercase; }
+.account-or::before, .account-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.account-google { display: flex; width: 100%; box-sizing: border-box;
+                  justify-content: center; gap: 9px; text-decoration: none; }
 
 @media (max-width: 900px) {
   .view { padding: 20px 16px 48px; }
@@ -551,10 +556,15 @@ input:focus, textarea:focus { border-color: var(--accent); }
   color: var(--text-2);
   text-align: center;
   margin-top: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 72px;
+  /* The names wrap onto a second line rather than being cut: a stepper that
+     reads "Paper collect... / Literature rev... / Hypothesis g..." tells the
+     reader less than no labels at all. min-height keeps the one-word steps
+     (Results, Report) the same height as the rest. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+  max-width: 84px;
+  min-height: 26px;
 }
 .phase-step.running .phase-label { color: var(--accent-2); }
 .phase-step.done .phase-label { color: var(--green); }
@@ -1652,6 +1662,18 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
     </div>
     <div class="login-error" id="account-error"></div>
     <button class="btn-primary" id="account-submit" type="submit" style="justify-content:center">Create owner account</button>
+    <div id="account-google-wrap" style="display:none">
+      <div class="account-or"><span data-i18n="account.or">or</span></div>
+      <a class="btn-secondary account-google" id="account-google" href="/api/auth/google/start">
+        <svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true">
+          <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+          <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/>
+          <path fill="#FBBC05" d="M3.97 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.01-2.33z"/>
+          <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+        </svg>
+        <span data-i18n="account.google">Continue with Google</span>
+      </a>
+    </div>
     <button type="button" id="account-resend" class="btn-secondary" style="justify-content:center;display:none" onclick="resendVerification()">Resend verification email</button>
     <button type="button" id="account-forgot" class="btn-secondary" style="justify-content:center;display:none" onclick="showAccount('forgot')">Forgot password?</button>
     <button type="button" id="account-switch" class="btn-secondary" style="justify-content:center" onclick="switchAccountMode()"></button>
@@ -2526,6 +2548,8 @@ en: {
   'account.create': 'Create owner account',
   'account.createMember': 'Create account',
   'account.signIn': 'Sign in',
+  'account.or': 'or',
+  'account.google': 'Continue with Google',
   'account.sendReset': 'Send reset link',
   'account.sending': 'Sending…',
   'account.resetPassword': 'Reset password',
@@ -3119,6 +3143,7 @@ async function startApp() {
     state = await r.json();
   } catch(e) {}
   _locked = !!state.locked;
+  _googleSignIn = !!state.google_sign_in;
   const accountEntryPath = [
     '/login', '/signup', '/verify-email', '/forgot-password', '/reset-password'
   ].includes(window.location.pathname);
@@ -3142,7 +3167,12 @@ async function startApp() {
     if (!account.accounts) { showAccount('signup'); return; }
     if (!account.user) {
       const requestedSignup = window.location.pathname === '/signup';
+      const refused = new URLSearchParams(window.location.search).get('error');
       showAccount(requestedSignup && _signupOpen ? 'signup' : 'login');
+      if (refused) {
+        document.getElementById('account-error').textContent = refused;
+        history.replaceState({}, '', window.location.pathname);
+      }
       return;
     }
   } catch(e) {
@@ -3169,6 +3199,7 @@ function hideLogin() {
 }
 
 let _accountMode = 'signup';
+let _googleSignIn = false;
 function showAccount(mode, message = '') {
   _accountMode = ['login', 'signup', 'forgot', 'reset', 'verify', 'notice'].includes(mode) ? mode : 'login';
   hideLogin();
@@ -3200,6 +3231,10 @@ function showAccount(mode, message = '') {
   switcher.style.display = canSwitchSignup || ['forgot', 'reset', 'verify', 'notice'].includes(_accountMode) ? '' : 'none';
   switcher.textContent = t(['forgot', 'reset', 'verify', 'notice'].includes(_accountMode) ? 'account.backToSignIn' : (signup ? 'account.haveAccount' : 'account.needAccount'));
   document.getElementById('account-forgot').style.display = _accountMode === 'login' ? '' : 'none';
+  // Offered only where it can actually sign someone in, and only when this
+  // server has Google credentials; signing up with Google is the same door.
+  document.getElementById('account-google-wrap').style.display =
+    _googleSignIn && ['login', 'signup'].includes(_accountMode) ? '' : 'none';
   document.getElementById('account-resend').style.display = 'none';
   document.getElementById('account-error').textContent = '';
   document.getElementById('account-screen').classList.add('open');
@@ -4646,8 +4681,16 @@ function renderSessionList() {
 function getStatusBadge(status, isRunning, interrupted) {
   if (isRunning) return `<span class="badge badge-running"><span class="pulse"></span>${t('status.running')}</span>`;
   if (interrupted) return `<span class="badge badge-pending">⚠ ${t('sess.interruptedBadge')}</span>`;
-  if (status === 'experiment_run' || status === 'reviewed') return `<span class="badge badge-done">✓ ${t('status.done')}</span>`;
-  if (status === 'started' || status === 'papers_collected' || status === 'review_done' || status === 'question_selected' || status === 'hypotheses_generated' || status === 'code_generated')
+  // Every status agents/stages.py can write has to be named here. The four
+  // stage statuses added later (data_audited, hypotheses_selected,
+  // plan_approved, report_written) fell through to the raw value, so a session
+  // stopped after the data audit showed the badge "data_audited".
+  const DONE_STATUSES = ['experiment_run', 'reviewed'];
+  const PAUSED_STATUSES = ['started', 'papers_collected', 'review_done',
+    'question_selected', 'data_audited', 'hypotheses_generated',
+    'hypotheses_selected', 'code_generated', 'plan_approved', 'report_written'];
+  if (DONE_STATUSES.includes(status)) return `<span class="badge badge-done">✓ ${t('status.done')}</span>`;
+  if (PAUSED_STATUSES.includes(status))
     return `<span class="badge badge-pending">⏸ ${t('status.paused')}</span>`;
   return `<span class="badge badge-pending">${esc(status)}</span>`;
 }

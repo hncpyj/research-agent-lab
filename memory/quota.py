@@ -19,13 +19,13 @@ the same answer for the page, the API and the runner.
 from __future__ import annotations
 
 import logging
-import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import config
+from memory import database
 from memory import plans
 
 logger = logging.getLogger(__name__)
@@ -72,11 +72,8 @@ class Allowance:
                 "running": self.running, "concurrent_limit": self.concurrent_limit}
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path, autocommit=True)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS hosted_runs (

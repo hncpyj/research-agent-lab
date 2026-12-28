@@ -115,6 +115,28 @@ def test_a_threshold_below_the_data_movement_is_reported():
     assert _threshold_note(series, 0.25) == []
 
 
+def test_a_threshold_above_the_data_movement_is_reported():
+    """Session 20ea24d8: threshold 0.1 against a median |slope| of 0.0046 put all
+    164 countries in one class, so the decision rule had no estimate to read."""
+    import pandas as pd
+    from tools.analysis_blocks import _threshold_note
+    series = pd.DataFrame({"recent_slope": [0.004, 0.005, -0.0046, 0.0051]})
+    assert "most series are classified as stalled" in _threshold_note(series, 0.1)[0]
+    assert _threshold_note(series, 0.005) == []
+
+
+def test_an_empty_class_says_whether_any_threshold_could_have_filled_it():
+    """Session 20ea24d8: `rising` was empty for co2_growth_abs at every threshold
+    from 0 to 0.05, because no country's recent slope had a CI excluding zero."""
+    import pandas as pd
+    from tools.analysis_blocks import _unreachable_class_notes
+    never = pd.DataFrame({"recent_ci_low": [-0.4, -0.2, -0.1], "recent_ci_high": [0.3, 0.5, 0.2]})
+    assert "no country qualifies as rising at any threshold" in _unreachable_class_notes(never, ["rising"])[0]
+    assert _unreachable_class_notes(never, ["stalled"]) == []           # not a CI-gated class
+    reachable = pd.DataFrame({"recent_ci_low": [0.1, -0.2], "recent_ci_high": [0.4, 0.1]})
+    assert _unreachable_class_notes(reachable, ["rising"]) == []        # the threshold is what excluded them
+
+
 def test_review_flags_citations_that_are_not_in_the_reference_list(tmp_path):
     table = _results(tmp_path)
     claims = {"accepted": [], "rejected": []}

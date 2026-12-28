@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 TABLES = ("research_sessions", "papers", "hypotheses", "experiment_code", "experiment_runs",
           "degradations", "research_artifacts")
@@ -46,6 +47,11 @@ def list_backups() -> list[dict]:
 
 def backup_db(reason: str = "manual", db_path: Path | None = None, keep: int = KEEP_BACKUPS) -> Path:
     """Copy the database with SQLite's own backup API (safe while it is in use)."""
+    if database.using_postgres(db_path):
+        raise RuntimeError(
+            "PostgreSQL backups are managed by the database provider; use pg_dump or "
+            "the provider's point-in-time backup controls."
+        )
     source = Path(db_path or config.SQLITE_PATH)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     target = backups_dir() / f"research-{stamp}-{reason}.db"
@@ -62,6 +68,8 @@ def backup_db(reason: str = "manual", db_path: Path | None = None, keep: int = K
 
 def backup_if_stale(max_age_hours: int = 24, reason: str = "daily") -> Path | None:
     """One backup a day, made when the server starts."""
+    if database.using_postgres():
+        return None
     latest = list_backups()
     if latest:
         made = datetime.fromisoformat(latest[0]["made_at"])
@@ -72,8 +80,7 @@ def backup_if_stale(max_age_hours: int = 24, reason: str = "daily") -> Path | No
 
 def export_session(session_id: str, db_path: Path | None = None) -> dict:
     """Everything stored for one session, as a JSON-ready bundle."""
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = database.connect(db_path)
     bundle: dict = {"format": "research-agent-session/1", "session_id": session_id,
                     "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tables": {}}
     try:
@@ -102,7 +109,7 @@ def remove_session(session_id: str, db_path: Path | None = None) -> dict:
     bundle and move its folders under data/removed/, then delete its rows.
     """
     bundle = export_session(session_id, db_path)
-    backup = backup_db("before-remove", db_path)
+    backup = None if database.using_postgres(db_path) else backup_db("before-remove", db_path)
     target = removed_dir() / session_id
     target.mkdir(parents=True, exist_ok=True)
     (target / "session.json").write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -117,7 +124,7 @@ def remove_session(session_id: str, db_path: Path | None = None) -> dict:
             shutil.move(str(folder), str(destination))
             moved.append(destination.as_posix())
 
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH)
+    conn = database.connect(db_path)
     removed = {}
     try:
         conn.execute("PRAGMA foreign_keys=ON")
@@ -127,4 +134,5 @@ def remove_session(session_id: str, db_path: Path | None = None) -> dict:
     finally:
         conn.close()
     return {"session_id": session_id, "rows_removed": removed, "moved": moved,
-            "bundle": (target / "session.json").as_posix(), "backup": backup.as_posix()}
+            "bundle": (target / "session.json").as_posix(),
+            "backup": backup.as_posix() if backup else "managed-postgresql"}

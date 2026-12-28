@@ -34,16 +34,37 @@ SEARCHERS: dict[str, Callable[[str, int], list[PaperRecord]]] = {
     "openreview": openreview.search,
 }
 
+# Sources whose own API can apply a publication-date bound.
+_DATE_AWARE = {"crossref"}
+
+
+def _year_bound(published_before: str) -> int:
+    return int(published_before[:4])
+
+
+def _in_scope(paper: PaperRecord, published_before: str) -> bool:
+    """
+    A paper is in scope only when its year is known and within the bound.
+    An unknown year (0) cannot be shown to be in scope, and letting it through
+    would put work of unknown date into an evidence base that claims a cut-off.
+    """
+    return bool(paper.year) and paper.year <= _year_bound(published_before)
+
 
 def search_all(
     query: str,
     limit: int = config.SOURCE_MAX_RESULTS,
     sources: list[str] | None = None,
+    published_before: str | None = None,
 ) -> tuple[list[PaperRecord], dict[str, str]]:
     """
     Query every configured source once. Returns (deduplicated papers,
     {source: reason} for each source that returned nothing usable because
     it was blocked, unconfigured, or failed).
+
+    `published_before` is an ISO date (YYYY-MM-DD). Sources that can apply it
+    themselves do; every source is then filtered again here by year, so a
+    source without date support cannot widen the declared scope.
     """
     papers: list[PaperRecord] = []
     problems: dict[str, str] = {}
@@ -53,7 +74,16 @@ def search_all(
             problems[name] = "unknown source name in PAPER_SOURCES"
             continue
         try:
-            papers.extend(searcher(query, limit))
+            if published_before and name in _DATE_AWARE:
+                found = searcher(query, limit, published_before)
+            else:
+                found = searcher(query, limit)
+            if published_before:
+                kept = [p for p in found if _in_scope(p, published_before)]
+                if found and not kept:
+                    problems[name] = f"returned {len(found)} works, none published by {published_before}"
+                found = kept
+            papers.extend(found)
         except (SourceBlocked, SourceUnavailable) as exc:
             problems[name] = str(exc)
         except Exception as exc:

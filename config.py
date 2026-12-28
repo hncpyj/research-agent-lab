@@ -71,6 +71,9 @@ for _d in (PAPERS_DIR, DB_DIR, DATASETS_DIR, EXPERIMENTS_DIR):
 
 CHROMA_PATH = DB_DIR / "chroma"
 SQLITE_PATH = DB_DIR / "research.db"
+# PostgreSQL is selected in deployed environments by setting DATABASE_URL.
+# Local development and isolated tests retain the existing SQLite fallback.
+DATABASE_URL: str = os.environ.get("DATABASE_URL", "").strip()
 
 # ---------------------------------------------------------------------------
 # Local model (llama-cpp-python)
@@ -155,6 +158,17 @@ SMTP_PASSWORD: str = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM: str = os.environ.get("SMTP_FROM", "").strip()
 SMTP_STARTTLS: bool = os.environ.get("SMTP_STARTTLS", "1") not in ("0", "false", "False")
 RESEND_API_KEY: str = os.environ.get("RESEND_API_KEY", "").strip()
+
+# Sign in with Google. Create an OAuth 2.0 Web application client at
+# https://console.cloud.google.com/apis/credentials and register the redirect
+# URI PUBLIC_APP_URL + /api/auth/google/callback. With either value unset the
+# button is not offered and the endpoints report that it is not configured.
+GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET: str = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+
+
+def google_oauth_configured() -> bool:
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
 
 # ---------------------------------------------------------------------------
 # Model inference APIs (Anthropic, OpenAI or Gemini) — see models/providers.py

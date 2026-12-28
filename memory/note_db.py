@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -39,23 +39,18 @@ class NoteDB:
         # this was bound once when the module loaded, so a test that pointed
         # config.SQLITE_PATH at a temporary file still wrote to the real
         # database (found 2026-09-21, after tests created 45 sessions in it).
-        self._db_path = db_path if db_path is not None else config.SQLITE_PATH
+        self._db_path = db_path
         self._init_schema()
 
     # ------------------------------------------------------------------
     # Connection helper
     # ------------------------------------------------------------------
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self) -> database.ConnectionAdapter:
         # timeout: with several people using the server, a writer holding the
         # lock for a moment would otherwise raise "database is locked" at once
         # instead of waiting its turn.
-        conn = sqlite3.connect(self._db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        return database.connect(self._db_path)
 
     # ------------------------------------------------------------------
     # Schema initialisation
@@ -172,15 +167,16 @@ class NoteDB:
                     content_hash TEXT NOT NULL,
                     approved    INTEGER NOT NULL DEFAULT 0,
                     note        TEXT,
-                    created_at  TEXT NOT NULL
+                    created_at  TEXT NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES research_sessions(session_id)
                 )
                 """
             )
             # Migrate older databases: add columns that may be missing
             self._migrate_schema(conn)
-        logger.debug("SQLite schema ready at %s", self._db_path)
+        logger.debug("Database schema ready (%s)", "PostgreSQL" if database.using_postgres(self._db_path) else self._db_path or config.SQLITE_PATH)
 
-    def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+    def _migrate_schema(self, conn: database.ConnectionAdapter) -> None:
         """Add columns introduced after initial release (idempotent)."""
         migrations = [
             "ALTER TABLE research_sessions ADD COLUMN gap_report TEXT",
@@ -211,8 +207,82 @@ class NoteDB:
             try:
                 conn.execute(sql)
                 conn.commit()
-            except sqlite3.OperationalError:
+            except database.operational_errors():
                 pass  # Column already exists
+        self._add_artifact_session_key(conn)
+
+    def _add_artifact_session_key(self, conn: database.ConnectionAdapter) -> None:
+        """
+        Give research_artifacts the foreign key its siblings always had.
+
+        It holds the gate history — the record of what each stage was allowed
+        to do — and was the only child of research_sessions whose session_id
+        was an unconstrained TEXT column, so deleting a session left its
+        artifacts behind as orphans.
+
+        Idempotent. If a database already has orphaned rows the key is not
+        added: dropping someone's gate history to satisfy a constraint is not
+        a migration's decision to make.
+        """
+        if conn.postgres:
+            try:
+                conn.execute(
+                    "ALTER TABLE research_artifacts ADD CONSTRAINT research_artifacts_session_fkey "
+                    "FOREIGN KEY (session_id) REFERENCES research_sessions(session_id)")
+                conn.commit()
+            except Exception:
+                conn.rollback()  # already present, or orphans block it
+            return
+
+        if conn.execute("PRAGMA foreign_key_list(research_artifacts)").fetchall():
+            return
+        orphans = conn.execute(
+            "SELECT COUNT(*) FROM research_artifacts a WHERE NOT EXISTS "
+            "(SELECT 1 FROM research_sessions s WHERE s.session_id = a.session_id)"
+        ).fetchone()[0]
+        if orphans:
+            logger.warning(
+                "research_artifacts has %d row(s) with no session; leaving it without a foreign "
+                "key rather than deleting them", orphans)
+            return
+
+        # SQLite cannot add a constraint in place, so the table is rebuilt.
+        # foreign_keys must be off for the rename, and it is a no-op inside a
+        # transaction, so the pragma is set with nothing open.
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        try:
+            conn.executescript(
+                """
+                BEGIN;
+                CREATE TABLE research_artifacts_new (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id  TEXT NOT NULL,
+                    stage       TEXT NOT NULL,
+                    version     INTEGER NOT NULL,
+                    status      TEXT NOT NULL,
+                    content     TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    approved    INTEGER NOT NULL DEFAULT 0,
+                    note        TEXT,
+                    created_at  TEXT NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES research_sessions(session_id)
+                );
+                INSERT INTO research_artifacts_new
+                    (id, session_id, stage, version, status, content, content_hash,
+                     approved, note, created_at)
+                SELECT id, session_id, stage, version, status, content, content_hash,
+                       approved, note, created_at FROM research_artifacts;
+                DROP TABLE research_artifacts;
+                ALTER TABLE research_artifacts_new RENAME TO research_artifacts;
+                COMMIT;
+                """
+            )
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON")
 
     # ------------------------------------------------------------------
     # Session operations
@@ -328,12 +398,23 @@ class NoteDB:
             paper_id = existing["paper_id"] if existing else str(uuid.uuid4())
             conn.execute(
                 """
-                INSERT OR REPLACE INTO papers (
+                INSERT INTO papers (
                     paper_id, session_id, arxiv_id, title, authors, year, url,
                     abstract, method, limitation, dataset, metric, contribution,
                     replication_possible, code_available, created_at,
                     doi, source, fulltext_id, future_work, findings, text_source
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(paper_id) DO UPDATE SET
+                    session_id=excluded.session_id, arxiv_id=excluded.arxiv_id,
+                    title=excluded.title, authors=excluded.authors, year=excluded.year,
+                    url=excluded.url, abstract=excluded.abstract, method=excluded.method,
+                    limitation=excluded.limitation, dataset=excluded.dataset,
+                    metric=excluded.metric, contribution=excluded.contribution,
+                    replication_possible=excluded.replication_possible,
+                    code_available=excluded.code_available, created_at=excluded.created_at,
+                    doi=excluded.doi, source=excluded.source, fulltext_id=excluded.fulltext_id,
+                    future_work=excluded.future_work, findings=excluded.findings,
+                    text_source=excluded.text_source
                 """,
                 (
                     paper_id,
@@ -375,7 +456,7 @@ class NoteDB:
             rows = conn.execute(
                 # rowid breaks ties between rows saved in the same second, so the
                 # order matches the [n] numbering the gap report cites.
-                "SELECT * FROM papers WHERE session_id = ? ORDER BY created_at, rowid",
+                "SELECT * FROM papers WHERE session_id = ? ORDER BY created_at, paper_id",
                 (session_id,),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -571,10 +652,14 @@ class NoteDB:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO experiment_code
+                INSERT INTO experiment_code
                     (code_id, session_id, hypothesis_id, file_path,
                      file_content, language, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(hypothesis_id, file_path) DO UPDATE SET
+                    code_id=excluded.code_id, session_id=excluded.session_id,
+                    file_content=excluded.file_content, language=excluded.language,
+                    created_at=excluded.created_at
                 """,
                 (code_id, session_id, hypothesis_id,
                  file_path, file_content, language, ts),

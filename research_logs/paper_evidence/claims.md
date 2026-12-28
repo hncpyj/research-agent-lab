@@ -723,6 +723,13 @@ not a confirmatory causal claim.
   were strongly concentrated on H6 (224/384 overall).
   The paper-facing bounded claims are now recorded separately as C10--C12.
 - **S2** prompt-order blinding
-- **S3** provenance and legibility of a completed study
+- **S3** provenance and legibility of a completed study.
+  **Not paper evidence, recorded for completeness (20261027_0131):** session
+  e77341ef showed that the provenance record can hold a finding the pipeline
+  then ignores — two questions cited a gap-validation verdict no claim reached,
+  and a restated question was flagged in all three rounds and still shown. Both
+  are now rejections fed back into regeneration. Pinned by 4 layer-1 tests
+  (3 of which fail without the change); no layer 3 or 4 evidence, so this
+  supports no claim in this paper.
 - **S4** verifier independence (who checks the checker)
 - **S5** repair-policy learning from the repair telemetry

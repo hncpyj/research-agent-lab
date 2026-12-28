@@ -37,13 +37,13 @@ Published limits, checked 2026-09-13 (all well above our pacing):
 from __future__ import annotations
 
 import random
-import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Callable
 
 import config
+from memory import database
 
 
 class SourceBlocked(Exception):
@@ -68,7 +68,7 @@ class RateLimiter:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         # Resolved now, not at import time — see the note in memory/note_db.py.
-        self._db_path = db_path if db_path is not None else config.SQLITE_PATH
+        self._db_path = db_path
         # The pacing figures are read here too, for the same reason: a default
         # argument would freeze whatever config held when this module was first
         # imported, and no later change could reach it.
@@ -94,9 +94,20 @@ class RateLimiter:
         finally:
             conn.close()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, timeout=60, isolation_level=None)
-        conn.execute("PRAGMA journal_mode=WAL")
+    def _connect(self) -> database.ConnectionAdapter:
+        conn = database.connect(self._db_path, autocommit=True)
+        # The module-level limiter can outlive a test/configuration change, so
+        # ensure the table exists in the database selected at call time.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS source_access (
+                source           TEXT PRIMARY KEY,
+                next_allowed_at  REAL NOT NULL DEFAULT 0,
+                blocked_until    REAL NOT NULL DEFAULT 0,
+                block_reason     TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
         return conn
 
     def acquire(self, source: str) -> None:

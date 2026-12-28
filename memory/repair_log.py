@@ -22,11 +22,11 @@ still.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +36,8 @@ FIXED, PROGRESSED, SAME_ERROR, REGRESSED = "fixed", "progressed", "same_error", 
 REFUSED = "refused"
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS repair_attempts (
@@ -73,7 +71,7 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
                          ("refusal_reason", "TEXT NOT NULL DEFAULT ''")):
         try:
             conn.execute(f"ALTER TABLE repair_attempts ADD COLUMN {column} {kind}")
-        except sqlite3.OperationalError:
+        except database.operational_errors():
             pass                                   # already there
     return conn
 

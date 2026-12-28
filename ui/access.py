@@ -17,11 +17,11 @@ token exists.
 from __future__ import annotations
 
 import secrets
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 TOKEN_BYTES = 32
 ENV_TOKEN_ID = "env"
@@ -31,10 +31,8 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS ui_tokens (

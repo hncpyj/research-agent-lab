@@ -116,18 +116,50 @@ def _wilson(k: int, n: int, confidence: float) -> tuple[float, float]:
 
 def _threshold_note(series: pd.DataFrame, threshold: float) -> list[str]:
     """
-    Warn when the classification threshold is small next to the year-to-year
-    movement in this data, so noise alone lands series in rising or reversed
-    (2026-09-20: a plan used 0.05 percentage points per year).
+    Warn when the classification threshold is out of scale with the year-to-year
+    movement in this data. Too small and noise alone lands series in rising or
+    reversed (2026-09-20: a plan used 0.05 percentage points per year); too large
+    and every series is stalled, which empties a class and leaves the decision
+    rule with no estimate to read (2026-10-27: session 20ea24d8 used 0.1 against
+    a median |slope| of 0.0046, and all 164 countries came back stalled).
     """
     slopes = series["recent_slope"].abs().dropna()
     if slopes.empty:
         return []
     typical = float(slopes.median())
-    if typical > 0 and threshold < 0.25 * typical:
+    if typical <= 0:
+        return []
+    if threshold < 0.25 * typical:
         return [f"threshold {threshold:g} is well below the typical recent change in this data "
                 f"(median |slope| = {typical:.3g}), so most series are classified as rising or reversed"]
+    if threshold > 4 * typical:
+        return [f"threshold {threshold:g} is well above the typical recent change in this data "
+                f"(median |slope| = {typical:.3g}), so most series are classified as stalled"]
     return []
+
+
+def _unreachable_class_notes(series: pd.DataFrame, classes: list[str]) -> list[str]:
+    """
+    Say when an empty class could not have been filled at any threshold.
+
+    `rising` and `reversed` both require the confidence interval of the recent
+    slope to exclude zero. When no series clears that, lowering the threshold
+    cannot help, and the test is untestable on this data rather than mistuned
+    (2026-10-27: session 20ea24d8 asked for `rising` in co2_growth_abs, where
+    0 of 215 countries have recent_ci_low > 0, at every threshold from 0 to 0.05).
+    """
+    direction = {"rising": ("recent_ci_low", lambda s: s > 0),
+                 "reversed": ("recent_ci_high", lambda s: s < 0)}
+    notes = []
+    for cls in classes:
+        if cls not in direction:
+            continue
+        column, passes = direction[cls]
+        eligible = series[column].dropna()
+        if len(eligible) and not passes(eligible).any():
+            notes.append(f"no country qualifies as {cls} at any threshold: none of {len(eligible)} has a "
+                         f"confidence interval for its recent slope that excludes zero in that direction")
+    return notes
 
 
 def _classify(row, threshold: float, saturation: float | None) -> str:
@@ -300,8 +332,10 @@ def trajectory_group_comparison(load, p):
     rows = pd.DataFrame({"unit": list(labels), "class": list(labels.values())})
     notes = _threshold_note(base, p["threshold"])
     if len(a) < 3 or len(b) < 3:
+        short = [c for c, got in ((first, a), (second, b)) if len(got) < 3]
         return _result({"n_first": len(a), "n_second": len(b)}, rows,
-                       notes + ["fewer than 3 countries in a class: no estimate"])
+                       notes + [f"fewer than 3 countries in {' and '.join(short)}: no estimate"]
+                       + _unreachable_class_notes(base, short))
     rng = np.random.default_rng(p["seed"])
     boots = [rng.choice(a, len(a)).mean() - rng.choice(b, len(b)).mean() for _ in range(p["bootstrap"])]
     alpha = 1 - p["confidence"]
@@ -436,12 +470,54 @@ def with_defaults(spec: BlockSpec, params: dict) -> dict:
     return full
 
 
-def describe_menu() -> str:
-    """Prompt text listing every block, its parameters and outputs."""
+SELECTOR_KINDS = ("selector", "pair", "slice")
+PERCENT_ONLY = ("saturation", "exclude_at_or_above")
+
+
+def _pool_for(param_name: str, variables: dict) -> dict:
+    return variables["groups"] if param_name == "groups" else variables["splits"]
+
+
+def selector_is_available(param: Param, variables: dict) -> bool:
+    """Whether this hypothesis declares enough codes to fill this selector."""
+    needed = 2 if param.kind == "pair" else 1
+    return any(len(codes) >= needed for codes in _pool_for(param.name, variables).values())
+
+
+def block_is_usable(spec: BlockSpec, variables: dict) -> bool:
+    """A block is offered only when every required parameter has a legal value here.
+
+    A dataset with no categorical dimension declares no splits and no groups, so
+    blocks that must compare two of them cannot be run at all. Offering them
+    anyway is what makes a model invent group names out of the question's prose.
+    """
+    return all(not (p.required and p.kind in SELECTOR_KINDS and not selector_is_available(p, variables))
+               for p in spec.params)
+
+
+def _param_is_offered(param: Param, variables: dict) -> bool:
+    if param.kind in SELECTOR_KINDS and not selector_is_available(param, variables):
+        return False
+    if param.name in PERCENT_ONLY:
+        return any(ind["unit"] == "%" for ind in variables["indicators"].values())
+    return True
+
+
+def describe_menu(variables: dict | None = None) -> str:
+    """Prompt text listing the blocks, their parameters and outputs.
+
+    With `variables`, only what this hypothesis can actually run is listed.
+    """
     lines = []
     for b in BLOCKS.values():
+        if variables is not None and not block_is_usable(b, variables):
+            continue
+        shown = [p for p in b.params if variables is None or _param_is_offered(p, variables)]
+        # A kind name alone ("classes:classes") does not say how many values are
+        # wanted; the help on the parameter does, so it goes to the model too.
         params = ", ".join(
             f"{p.name}{'' if p.required else '?'}:{p.kind}" + (f"[{'|'.join(p.choices)}]" if p.choices else "")
-            for p in b.params)
+            + (f" ({p.help})" if p.help else "")
+            for p in shown)
         lines.append(f"- {b.name}: {b.summary}\n  params: {params}\n  outputs: {', '.join(b.outputs)}")
     return "\n".join(lines)

@@ -128,7 +128,8 @@ def test_without_the_token_no_data_is_served(client):
     # The page itself loads so it can show the sign-in screen, and it may ask
     # whether a token is needed at all — neither reveals anything.
     assert client.get("/").status_code == 200
-    assert client.get("/api/access/state").json() == {"locked": True, "signed_in": False}
+    assert client.get("/api/access/state").json() == {
+        "locked": True, "signed_in": False, "google_sign_in": False}
 
 
 def test_signing_in_with_the_token_sets_a_cookie(client):

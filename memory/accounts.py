@@ -25,13 +25,13 @@ import hmac
 import logging
 import re
 import secrets
-import sqlite3
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +72,8 @@ class User:
 
 # --- storage -------------------------------------------------------------------
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -152,7 +149,7 @@ def _dummy_password_hash() -> str:
     return _DUMMY_PASSWORD_HASH
 
 
-def _row_to_user(row: sqlite3.Row) -> User:
+def _row_to_user(row) -> User:
     return User(user_id=row["user_id"], email=row["email"], role=row["role"],
                 plan=row["plan"], created_at=row["created_at"],
                 email_verified=bool(row["email_verified_at"]),
@@ -223,7 +220,7 @@ def create_user(email: str, password: str, db_path: Path | None = None) -> User:
                 (user_id, email, _hash_password(password), "owner" if first else "member",
                  "free", _now()),
             )
-        except sqlite3.IntegrityError as exc:
+        except database.integrity_errors() as exc:
             raise AccountError("There is already an account with that email.") from exc
         if first:
             try:
@@ -232,7 +229,7 @@ def create_user(email: str, password: str, db_path: Path | None = None) -> User:
                     (user_id,)).rowcount
                 if adopted:
                     logger.info("First account adopted %d existing sessions", adopted)
-            except sqlite3.OperationalError:
+            except database.operational_errors():
                 # A database with no research table yet has no earlier work to adopt.
                 logger.debug("No research_sessions table yet; nothing to adopt.")
         conn.commit()
@@ -301,7 +298,7 @@ def issue_account_token(user_id: str, purpose: str, db_path: Path | None = None)
     return raw
 
 
-def _token_row(conn: sqlite3.Connection, raw: str, purpose: str):
+def _token_row(conn: database.ConnectionAdapter, raw: str, purpose: str):
     digest = hashlib.sha256((raw or "").encode()).hexdigest()
     return conn.execute(
         "SELECT t.*, u.email FROM account_tokens t JOIN users u ON u.user_id = t.user_id "

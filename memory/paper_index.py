@@ -21,11 +21,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import sqlite3
 import unicodedata
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +37,8 @@ _ARXIV_PREFIX = re.compile(r"^(https?://arxiv\.org/(abs|pdf)/|arxiv:)", re.I)
 _NOT_WORD = re.compile(r"[^a-z0-9]+")
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS canonical_papers (
@@ -155,7 +153,7 @@ def ensure_indexed(session_ids: list[str], db_path: Path | None = None) -> int:
         rows = conn.execute(
             f"SELECT p.* FROM papers p LEFT JOIN paper_occurrences o ON o.paper_id = p.paper_id "
             f"WHERE p.session_id IN ({marks}) AND o.paper_id IS NULL", session_ids).fetchall()
-    except sqlite3.OperationalError:               # no papers table yet
+    except database.operational_errors():          # no papers table yet
         return 0
     finally:
         conn.close()

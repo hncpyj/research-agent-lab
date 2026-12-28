@@ -28,12 +28,12 @@ from __future__ import annotations
 import logging
 import os
 import socket
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+from memory import database
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +55,8 @@ INTERRUPTED_NOTE = ("The server stopped while this run was working, so the run e
                     "resume the session to carry on from the last finished step.")
 
 
-def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.SQLITE_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
+    conn = database.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS active_runs (

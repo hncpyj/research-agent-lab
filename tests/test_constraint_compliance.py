@@ -249,6 +249,99 @@ def test_when_nothing_passes_the_last_round_is_shown_with_reasons():
                for c in note_db.save_degradation.call_args_list)
 
 
+# --- integrity rejections (2026-09-20 e77341ef regression) -------------------
+#
+# Both of these were detected and written into the run record before, and the
+# question was still shown. A question that restates the brief, or that cites a
+# validation verdict nothing reached, is a claim that does not trace back to its
+# evidence -- it is rejected and regenerated like any other failure.
+
+GOALS = (
+    "Test, across countries with a long enough annual series, whether faster growth in "
+    "renewable electricity generation goes together with a falling absolute fossil "
+    "generation over the same years."
+)
+
+
+def _goals_agent(generate_outputs, compliance_outputs, goals=GOALS):
+    agent, api, note_db = _agent(generate_outputs, compliance_outputs)
+    note_db.get_session.return_value = {"goals": goals, "constraints": CONSTRAINTS, "background": ""}
+    return agent, api, note_db
+
+
+def test_a_question_that_restates_the_goals_is_rejected_and_regenerated():
+    agent, api, _ = _goals_agent(
+        generate_outputs=[_rq_block([GOALS]), _rq_block(["Does urban reliance moderate the trend?"])],
+        compliance_outputs=[PASS_REPLY, PASS_REPLY],
+    )
+    with patch.object(GapAnalysisAgent, "_load_declared_schema", return_value=_schema()):
+        questions = agent.generate_checked_questions("topic", "gap report", [], "sess-1", max_rounds=2)
+
+    assert [q.text for q in questions] == ["Does urban reliance moderate the trend?"]
+    second_prompt = api.generate.call_args_list[1].kwargs["prompt"]
+    assert GOALS[:40] in second_prompt  # told what not to repeat
+
+
+def test_an_echoing_question_that_survives_every_round_is_shown_as_failed():
+    agent, _, note_db = _goals_agent(
+        generate_outputs=[_rq_block([GOALS])] * 2,
+        compliance_outputs=[PASS_REPLY] * 2,
+    )
+    with patch.object(GapAnalysisAgent, "_load_declared_schema", return_value=_schema()):
+        questions = agent.generate_checked_questions("topic", "gap report", [], "sess-1", max_rounds=2)
+
+    assert questions[0].compliance == "fail"
+    assert "restates the user's stated goals" in questions[0].compliance_notes
+    assert questions[0].feasibility_notes.startswith("[Data check FAIL]")
+    assert any(c.args[1:4] == (3, "data_check", "critical")
+               for c in note_db.save_degradation.call_args_list)
+
+
+def _novelty_block(text, verdict, claim):
+    return (f"RQ 1: {text}\n- Feasibility: Yes\n"
+            f"- Novelty: Built on {verdict} ({claim})\n- Effort: Low")
+
+
+def test_a_question_citing_a_verdict_no_claim_reached_is_rejected():
+    """The 2026-09-20 session shipped two questions citing CONFIRMED_GAP."""
+    from agents.gap_analysis import GapValidationFinding
+
+    findings = [GapValidationFinding(
+        claim="Fuel stacking remains poorly understood.", search_query="q",
+        verdict="LIKELY_ADDRESSED")]
+    agent, api, _ = _goals_agent(
+        generate_outputs=[
+            _novelty_block("Does stacking persist after a transition?", "CONFIRMED_GAP",
+                           "fuel stacking remains poorly understood"),
+            _rq_block(["Does urban reliance moderate the trend?"]),
+        ],
+        compliance_outputs=[PASS_REPLY, PASS_REPLY],
+    )
+    with patch.object(GapAnalysisAgent, "_load_declared_schema", return_value=_schema()):
+        questions = agent.generate_checked_questions(
+            "topic", "gap report", findings, "sess-1", max_rounds=2)
+
+    assert [q.text for q in questions] == ["Does urban reliance moderate the trend?"]
+
+
+def test_a_matching_novelty_label_is_not_rejected():
+    from agents.gap_analysis import GapValidationFinding
+
+    findings = [GapValidationFinding(
+        claim="Fuel stacking remains poorly understood.", search_query="q",
+        verdict="LIKELY_ADDRESSED")]
+    agent, _, _ = _goals_agent(
+        generate_outputs=[_novelty_block("Does stacking persist after a transition?",
+                                         "LIKELY_ADDRESSED", "fuel stacking remains poorly understood")],
+        compliance_outputs=[PASS_REPLY],
+    )
+    with patch.object(GapAnalysisAgent, "_load_declared_schema", return_value=_schema()):
+        questions = agent.generate_checked_questions(
+            "topic", "gap report", findings, "sess-1", max_rounds=1)
+
+    assert questions[0].compliance == "pass"
+
+
 def test_check_that_cannot_run_marks_questions_unchecked():
     api = MagicMock()
     api.generate.return_value = _rq_block(["Some question"])

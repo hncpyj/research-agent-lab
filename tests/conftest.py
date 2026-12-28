@@ -35,6 +35,9 @@ def _isolated_storage(request, tmp_path, monkeypatch):
     monkeypatch.setattr(project_config, "DATASETS_DIR", root / "datasets")
     monkeypatch.setattr(project_config, "CHROMA_PATH", root / "db" / "chroma")
     monkeypatch.setattr(project_config, "SQLITE_PATH", root / "db" / "research.db")
+    # Never let a developer's deployment URL make the test suite touch a real
+    # PostgreSQL database. Integration tests must opt in explicitly.
+    monkeypatch.setattr(project_config, "DATABASE_URL", "")
     monkeypatch.setattr(project_config, "EXPERIMENTS_DIR", tmp_path / "experiments")
     # Nothing here reaches a real source, so there is nothing to pace. Left at
     # the real 20-30 s the suite spends minutes asleep; a test that wants to

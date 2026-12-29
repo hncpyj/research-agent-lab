@@ -230,3 +230,32 @@ def test_starting_the_session_again_clears_the_marker(db, monkeypatch):
     runner._thread.join(timeout=10)
 
     assert runs.interrupted(sid) is None
+
+
+def test_startup_does_not_wait_for_the_recovery_sweep(db, monkeypatch):
+    """Uvicorn opens the listening socket only after every startup hook has
+    returned. Awaiting the first sweep there puts a database round trip
+    between the process starting and the port accepting -- imperceptible
+    against a local file, long enough against a managed database on another
+    continent for a platform health check to give up on the deploy."""
+    import time
+    from fastapi.testclient import TestClient
+    import ui.app as ui_app
+
+    SWEEP_S = 3.0
+    called = []
+
+    def slow_recover(*a, **k):
+        called.append(time.monotonic())
+        time.sleep(SWEEP_S)
+        return []
+
+    monkeypatch.setattr(runs, "recover", slow_recover)
+
+    started = time.monotonic()
+    with TestClient(ui_app.app) as client:
+        startup_took = time.monotonic() - started
+        assert startup_took < SWEEP_S, (
+            f"startup blocked {startup_took:.1f}s on the recovery sweep")
+        assert client.get("/health").status_code == 200
+    assert called, "the sweep must still run, just not in the way of the socket"

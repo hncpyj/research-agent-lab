@@ -2372,9 +2372,15 @@ async def _recover_interrupted_runs() -> None:
         except Exception as exc:                  # never stop the server for this
             logger.warning("Could not check for interrupted runs: %s", exc)
 
-    await sweep(first=True)
-
     async def keep_sweeping() -> None:
+        # The first sweep is scheduled, not awaited. Uvicorn does not open the
+        # listening socket until every startup hook has returned, so awaiting
+        # it here puts a database round trip between the process starting and
+        # the port accepting. Against a local file that was imperceptible;
+        # against a managed database on another continent it is long enough
+        # for a platform health check to give up, and the failure looks like
+        # an app that never started rather than one still sweeping.
+        await sweep(first=True)
         while True:
             await asyncio.sleep(_RECOVERY_SWEEP_S)
             await sweep(first=False)

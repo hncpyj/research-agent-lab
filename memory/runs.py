@@ -56,7 +56,10 @@ INTERRUPTED_NOTE = ("The server stopped while this run was working, so the run e
 
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = database.connect(db_path)
+    return database.prepare_connection(database.connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS active_runs (
@@ -73,7 +76,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
         )
         """
     )
-    return conn
 
 
 def _now() -> str:

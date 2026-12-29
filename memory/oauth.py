@@ -65,7 +65,7 @@ def identities_of(user_id: str, db_path: Path | None = None) -> list[dict]:
 
 
 def sign_in(provider: str, subject: str, email: str, email_verified: bool,
-            db_path: Path | None = None) -> accounts.User:
+            db_path: Path | None = None, *, allow_signup: bool = True) -> accounts.User:
     """
     The account this provider identity belongs to, creating or linking it.
 
@@ -105,8 +105,10 @@ def sign_in(provider: str, subject: str, email: str, email_verified: bool,
                 "email_verified_at = COALESCE(email_verified_at, ?) WHERE user_id = ?",
                 (accounts._now(), accounts._now(), user_id))
         else:
-            user_id = str(uuid.uuid4())
             first = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+            if not first and not allow_signup:
+                raise accounts.AccountError("This server is not accepting new accounts.")
+            user_id = str(uuid.uuid4())
             conn.execute(
                 "INSERT INTO users (user_id, email, password_hash, role, plan, created_at, "
                 "last_login_at, email_verified_at) VALUES (?, ?, '', ?, 'free', ?, ?, ?)",

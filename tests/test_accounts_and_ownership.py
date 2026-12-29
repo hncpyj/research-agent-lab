@@ -74,6 +74,7 @@ def _new_session(client, topic):
 
 def test_with_no_accounts_the_server_works_as_before(client):
     state = client.get("/api/auth/me").json()
+    assert state["signed_in"] is False
     assert state["accounts"] is False and state["signup_open"] is True
     assert state["email_configured"] is True and state["user"] is None
     sid = _new_session(client, "local work")
@@ -82,6 +83,114 @@ def test_with_no_accounts_the_server_works_as_before(client):
 
 
 # --- accounts ----------------------------------------------------------------------
+
+def test_logout_clears_both_gates_and_never_reports_anonymous_as_signed_in(client, monkeypatch):
+    monkeypatch.setattr(config, "HOSTED", True)
+    _signup(client, "first@example.com")
+    assert client.get("/api/access/state").json()["signed_in"] is True
+    assert client.get("/api/auth/me").json()["signed_in"] is True
+    client.cookies.set("ra_token", "old", domain="testserver.local", path="/")
+    result = client.post("/api/auth/logout")
+    assert result.status_code == 200
+    assert "ra_user" not in client.cookies and "ra_token" not in client.cookies
+    for url in ("/api/access/state", "/api/auth/me"):
+        response = client.get(url)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["locked"] is False
+        assert response.json()["signed_in"] is False
+    assert client.get("/api/auth/me").json()["user"] is None
+    assert client.get("/api/sessions").status_code == 401
+
+
+def test_account_switch_rejects_stale_tab_reads_writes_and_logout(client):
+    first = _signup(client, "first@example.com").json()["user"]
+    first_session = _new_session(client, "first private study")
+    second = _signup(client, "second@example.com").json()["user"]
+    second_session = _new_session(client, "second private study")
+    assert client.post("/api/auth/login", json={
+        "email": first["email"], "password": GOOD_PASSWORD}).status_code == 200
+    assert client.get("/api/auth/me").json()["user"] == first
+    stale = {"X-Expected-Account": second["user_id"]}
+    for method, url, params in [
+        ("GET", "/api/sessions", {}),
+        ("POST", "/api/sessions", {"json": {"topic": "wrong account", "autostart": False}}),
+        ("POST", "/api/auth/logout", {}),
+    ]:
+        refused = client.request(method, url, headers=stale, **params)
+        assert refused.status_code == 409
+        assert refused.headers["X-Account-Changed"] == "1"
+    current = {"X-Expected-Account": first["user_id"]}
+    sessions = client.get("/api/sessions", headers=current).json()["sessions"]
+    assert [s["session_id"] for s in sessions] == [first_session]
+    assert client.get(f"/api/sessions/{second_session}", headers=current).status_code == 404
+    assert client.post("/api/auth/logout", headers=current).status_code == 200
+    assert client.get("/api/sessions", headers=current).status_code == 409
+
+
+def test_google_switch_replaces_the_session_without_reusing_profile(client, monkeypatch):
+    from memory import google_oauth
+
+    first = _signup(client, "first@example.com").json()["user"]
+    sid = _new_session(client, "first private study")
+    for subject in ("second", "first", "second"):
+        identity = {"email": subject + "@example.com", "subject": subject, "email_verified": True}
+        monkeypatch.setattr(google_oauth, "finish", lambda *args: identity)
+        result = client.get("/api/auth/google/callback?state=test&code=test", follow_redirects=False)
+        assert result.headers["location"] == "/app"
+        me = client.get("/api/auth/me").json()
+        assert me["signed_in"] and me["user"]["email"] == identity["email"]
+        assert (me["user"]["user_id"] == first["user_id"]) == (subject == "first")
+        assert (sid in client.get("/api/sessions").text) == (subject == "first")
+    assert accounts.count_users() == 2
+
+
+def test_google_respects_closed_signup_but_existing_users_can_still_sign_in(client, monkeypatch):
+    from memory import google_oauth
+    _signup(client, "first@example.com")
+    client.post("/api/auth/logout")
+    monkeypatch.setattr(config, "ALLOW_SIGNUP", False)
+    identity = {"email": "second@example.com", "subject": "second", "email_verified": True}
+    monkeypatch.setattr(google_oauth, "finish", lambda *args: identity)
+    callback = "/api/auth/google/callback?state=test&code=test"
+    refused = client.get(callback, follow_redirects=False)
+    assert refused.headers["location"].startswith("/login?error=")
+    assert accounts.count_users() == 1
+    assert client.get("/api/auth/me").json()["user"] is None
+    identity.update(email="first@example.com", subject="first")
+    assert client.get(callback, follow_redirects=False).headers["location"] == "/app"
+    assert client.get("/api/auth/me").json()["user"]["email"] == "first@example.com"
+
+
+def test_google_owner_bootstrap_requires_configured_token(client, monkeypatch):
+    from memory import google_oauth
+    monkeypatch.setattr(config, "UI_TOKEN", "bootstrap")
+    monkeypatch.setattr(google_oauth, "start", lambda: ("https://example.test/google", "statecookie"))
+    monkeypatch.setattr(google_oauth, "finish", lambda *args: {
+        "subject": "first", "email": "first@example.com", "email_verified": True})
+    callback = "/api/auth/google/callback?state=test&code=test"
+    start = "/api/auth/google/start"
+    assert client.get(start, follow_redirects=False).headers["location"] == "/login"
+    assert client.get(callback, follow_redirects=False).headers["location"].startswith("/login?error=")
+    assert not accounts.accounts_exist()
+    assert client.post("/api/login", json={"token": "bootstrap"}).status_code == 200
+    assert client.get(start, follow_redirects=False).headers["location"] == "https://example.test/google"
+    # Browsers omit SameSite=Strict cookies on the cross-site callback.
+    del client.cookies["ra_token"]
+    assert client.get(callback, follow_redirects=False).headers["location"] == "/app"
+    assert client.get("/api/auth/me").json()["user"]["role"] == "owner"
+
+
+def test_members_do_not_adopt_legacy_sessions_or_projects(client):
+    from memory import projects
+    _signup(client, "first@example.com")
+    _signup(client, "second@example.com")
+    sid = NoteDB().create_session("legacy")
+    project = projects.create("legacy")
+    assert client.get(f"/api/sessions/{sid}").status_code == 404
+    assert NoteDB().session_owner(sid) == ""
+    assert client.patch("/api/projects/" + project["project_id"], json={"name": "changed"}).status_code == 404
+    assert projects.get(project["project_id"])["name"] == "legacy"
+
 
 def test_the_first_account_owns_the_research_that_was_already_here(client):
     legacy = _new_session(client, "work from before accounts")

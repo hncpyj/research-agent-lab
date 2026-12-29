@@ -16,7 +16,10 @@ from memory import database
 
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = database.connect(db_path)
+    return database.prepare_connection(database.connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_model_preferences (
@@ -28,8 +31,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
         )
         """
     )
-    conn.commit()
-    return conn
 
 
 def _defaults() -> dict:

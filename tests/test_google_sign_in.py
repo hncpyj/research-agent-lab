@@ -190,6 +190,13 @@ def test_a_response_with_no_identity_is_refused(configured, monkeypatch):
         _finish_with(cookie, monkeypatch, _claims(), tokens={"access_token": "a"})
 
 
+@pytest.mark.parametrize("claims", [[], None, {"aud": "client-123.apps.googleusercontent.com", "iss": []}])
+def test_malformed_provider_response_is_a_sign_in_error(configured, monkeypatch, claims):
+    _, cookie = google_oauth.start()
+    with pytest.raises(google_oauth.GoogleAuthError):
+        _finish_with(cookie, monkeypatch, claims)
+
+
 def test_an_unverified_claim_is_carried_through_as_unverified(configured, monkeypatch):
     """google_oauth reports what Google said; oauth.sign_in is what refuses it."""
     _, cookie = google_oauth.start()

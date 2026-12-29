@@ -24,6 +24,7 @@ import secrets
 import sys
 import threading
 import urllib.parse
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -40,7 +41,19 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="ResearchAgentLab", version="1.0.0")
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    recovery = asyncio.create_task(_recover_interrupted_runs())
+    try:
+        await _daily_backup()
+        yield
+    finally:
+        recovery.cancel()
+        await asyncio.gather(recovery, return_exceptions=True)
+
+
+app = FastAPI(title="ResearchAgentLab", version="1.0.0", lifespan=_lifespan)
 
 # Behind a domain, answer only to that domain: a request that arrives with
 # somebody else's Host header is either a misconfigured proxy or someone
@@ -321,18 +334,23 @@ async def get_settings(request: Request, session_id: str = ""):
 
     user = _current_user(request)
     user_id = user.user_id if user else ""
-    spent = 0.0
-    usage_today = {}
-    try:
-        tracker = CostTracker()
-        usage_today = tracker.today_usage_details(user_id)
-        spent = usage_today["estimated_cost_usd"]
-    except Exception as exc:
-        logger.warning("Could not read today's API spend: %s", exc)
     session = None
     if session_id:
         _authorise_session(session_id, request)
         session = NoteDB().get_session(session_id)
+    spent = 0.0
+    usage_today = {}
+    route_history = []
+    try:
+        tracker = CostTracker()
+        usage_today = tracker.today_usage_details(user_id)
+        spent = usage_today["estimated_cost_usd"]
+        if session_id:
+            route_history = tracker.session_routes(session_id, limit=20)
+        elif user_id:
+            route_history = tracker.user_routes(user_id, limit=20)
+    except Exception as exc:
+        logger.warning("Could not read API usage history (%s)", type(exc).__name__)
     enabled, provider = _session_inference_settings(session, user_id)
     if user_id:
         from memory import model_preferences
@@ -358,9 +376,6 @@ async def get_settings(request: Request, session_id: str = ""):
                 row["user_credential_set"] = bool(routes)
     except Exception as exc:
         logger.warning("Could not describe per-user provider configuration: %s", exc)
-    tracker = CostTracker()
-    route_history = (tracker.session_routes(session_id, limit=20) if session_id
-                     else tracker.user_routes(user_id, limit=20) if user_id else [])
     try:
         shared_free_available = bool(providers.resolve(config.SHARED_FREE_PROVIDER).key())
     except providers.ProviderUnavailable:
@@ -657,6 +672,11 @@ async def account_billing(request: Request):
     }
 
 
+def _owns_resource(user, owner_id: str | None) -> bool:
+    """Only the server owner can claim data created before accounts existed."""
+    return owner_id == user.user_id or (owner_id == "" and user.role == "owner")
+
+
 def _authorise_project(project_id: str, request: Request):
     """A project belongs to whoever made it, like the sessions inside it."""
     from memory import projects
@@ -667,7 +687,7 @@ def _authorise_project(project_id: str, request: Request):
     user = _require_user(request)
     if user is None:
         return project                              # local mode: one person
-    if project["owner_id"] and project["owner_id"] != user.user_id:
+    if not _owns_resource(user, project["owner_id"]):
         raise HTTPException(status_code=404, detail="Project not found")
     return project
 
@@ -983,14 +1003,12 @@ async def environment(request: Request):
 @app.get("/app", include_in_schema=False)
 @app.get("/app/{path:path}", include_in_schema=False)
 async def serve_spa():
-    return FileResponse(_static_dir / "index.html")
+    return FileResponse(_static_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 # ─── Access ───────────────────────────────────────────────────────────────────
-# There are no accounts here: whoever reaches this port can start runs that
-# execute code on this machine, read every session and remove them. When any
-# token exists the server asks for one; with none it is open, and run_ui.py
-# then refuses to bind anything but localhost.
+# The optional shared token protects private servers. Once accounts exist,
+# private requests also require the account session for the current user.
 
 _TOKEN_COOKIE = "ra_token"
 ACCOUNT_COOKIE = "ra_user"
@@ -1100,21 +1118,30 @@ def _request_token(request: Request) -> str | None:
     return request.cookies.get(_TOKEN_COOKIE)
 
 
-def _signed_in(request: Request) -> bool:
+def _session_state(request: Request) -> dict:
+    """A shared access token and a verified account are separate checks."""
+    from memory.accounts import accounts_exist
     from ui.access import locked
-    if _current_user(request) is not None:
-        return True
-    return not locked() or _token_ok(_request_token(request))
+
+    user = _current_user(request)
+    has_accounts = user is not None or accounts_exist()
+    token_gate = locked()
+    needs_token = token_gate and not _token_ok(_request_token(request))
+    # Preserve token-only servers. An open server has no signed-in identity.
+    authenticated = bool(user and user.email_verified) if has_accounts else token_gate
+    return {"accounts": has_accounts, "user": user.as_dict() if user else None,
+            "locked": token_gate, "token_required": needs_token,
+            "signed_in": authenticated and not needs_token,
+            "google_sign_in": config.google_oauth_configured()}
 
 
 def _current_user(request: Request):
     """The signed-in person, or None in the local single-user mode."""
     from memory.accounts import user_from_cookie
-    try:
-        return user_from_cookie(request.cookies.get(ACCOUNT_COOKIE))
-    except Exception as exc:                       # a bad cookie is not a crash
-        logger.warning("Could not read the account cookie: %s", exc)
-        return None
+    # Share one lookup across middleware and handlers, never across requests.
+    if not hasattr(request.state, "account"):
+        request.state.account = user_from_cookie(request.cookies.get(ACCOUNT_COOKIE))
+    return request.state.account
 
 
 def _require_user(request: Request):
@@ -1150,7 +1177,7 @@ def _authorise_session(session_id: str, request: Request):
     user = _require_user(request)
     if user is None:
         return None                                 # local mode: one person, one machine
-    if owner and owner != user.user_id:
+    if not _owns_resource(user, owner):
         # Not 403: whether a session exists is itself somebody else's business.
         raise HTTPException(status_code=404, detail="Session not found")
     if not owner:                                   # a pre-accounts session, adopt on use
@@ -1186,9 +1213,11 @@ async def _require_account_session(request: Request, call_next):
     path = request.url.path
     public_page = (path.startswith("/static/") or path.startswith("/app/") or
                    path in _ACCOUNT_OPEN_PATHS)
-    if public_page or not accounts_exist():
+    if public_page:
         return await call_next(request)
     user = _current_user(request)
+    if user is None and not accounts_exist():
+        return await call_next(request)
     if user is None:
         return Response(content=json.dumps({"detail": "Sign in to use this."}),
                         status_code=401, media_type="application/json")
@@ -1225,6 +1254,15 @@ async def _session_ownership(request: Request, call_next):
     leak. A session belonging to someone else answers 404, the same as one
     that does not exist.
     """
+    # This is a consistency check, never a source of identity. A stale tab
+    # must not send a write using a different account's new browser cookie.
+    expected = request.headers.get("X-Expected-Account")
+    if expected and request.url.path.startswith("/api/"):
+        user = _current_user(request)
+        if user is None or user.user_id != expected:
+            return Response(content='{"detail":"Account changed. Reload this page."}',
+                            status_code=409, media_type="application/json",
+                            headers={"X-Account-Changed": "1", "Cache-Control": "no-store"})
     match = _SESSION_PATH.match(request.url.path)
     if match:
         try:
@@ -1235,15 +1273,16 @@ async def _session_ownership(request: Request, call_next):
         except ValueError:                       # not an id-shaped path segment
             return Response(content=json.dumps({"detail": "Session not found"}),
                             status_code=404, media_type="application/json")
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/api/access/state")
-async def access_state(request: Request):
-    """Whether a token is needed here, and whether this browser has one."""
-    from ui.access import locked
-    return {"locked": locked(), "signed_in": _signed_in(request),
-            "google_sign_in": config.google_oauth_configured()}
+def access_state(request: Request):
+    state = _session_state(request)
+    return {key: state[key] for key in ("locked", "signed_in", "google_sign_in")}
 
 
 @app.post("/api/login")
@@ -1355,18 +1394,23 @@ async def account_login(req: AccountRequest, request: Request):
 
 
 @app.get("/api/auth/google/start", include_in_schema=False)
-async def google_sign_in_start(request: Request):
+def google_sign_in_start(request: Request):
     """Send the browser to Google, keeping the state and PKCE verifier here."""
-    from memory import google_oauth
+    from memory import accounts, google_oauth
+    from ui.access import locked
 
+    bootstrap = locked() and not accounts.accounts_exist()
+    if bootstrap and not _token_ok(_request_token(request)):
+        return RedirectResponse("/login", status_code=303)
     try:
         url, cookie = google_oauth.start()
     except google_oauth.GoogleAuthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     response = RedirectResponse(url, status_code=303)
-    # strict: this cookie is only ever read on the callback, which the browser
-    # reaches as a top-level navigation from Google — lax would also do, but
-    # nothing here needs it sent on any other cross-site request.
+    # Google returns cross-site, so the Strict access cookie stays behind.
+    # Carry proof of approval in the Lax state cookie, never the access token.
+    if bootstrap:
+        cookie += "." + accounts.google_bootstrap_signature(cookie)
     response.set_cookie(google_oauth.STATE_COOKIE, cookie, httponly=True, samesite="lax",
                         secure=_over_https(request), max_age=google_oauth.STATE_TTL_S,
                         path="/api/auth/google")
@@ -1393,9 +1437,15 @@ def google_sign_in_callback(request: Request, code: str = "", state: str = "",
     if error:
         return _back("Google sign-in was cancelled.")
     try:
-        identity = google_oauth.finish(code, state, request.cookies.get(google_oauth.STATE_COOKIE))
+        cookie, _, proof = request.cookies.get(google_oauth.STATE_COOKIE, "").partition(".")
+        if not accounts.accounts_exist():
+            from ui.access import locked
+            if locked() and not (cookie and proof.isascii() and secrets.compare_digest(
+                    proof, accounts.google_bootstrap_signature(cookie))):
+                return _back("Enter the server access token before creating the first account.")
+        identity = google_oauth.finish(code, state, cookie)
         user = oauth.sign_in(oauth.GOOGLE, identity["subject"], identity["email"],
-                             identity["email_verified"])
+                             identity["email_verified"], allow_signup=config.ALLOW_SIGNUP)
     except (google_oauth.GoogleAuthError, accounts.AccountError) as exc:
         logger.info("Google sign-in refused: %s", exc)
         return _back(str(exc))
@@ -1403,7 +1453,7 @@ def google_sign_in_callback(request: Request, code: str = "", state: str = "",
     response = RedirectResponse("/app", status_code=303)
     response.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google")
     _set_account_cookie(response, user, request)
-    logger.info("Google sign-in for %s", user.email)
+    logger.info("Google sign-in completed")
     return response
 
 
@@ -1510,24 +1560,28 @@ async def update_password(req: PasswordChangeRequest, request: Request):
 
 @app.post("/api/auth/logout")
 async def account_logout(request: Request):
+    from memory import google_oauth
+
     response = Response(content=json.dumps({"status": "ok"}), media_type="application/json")
     _clear_cookie(response, ACCOUNT_COOKIE, request)
+    _clear_cookie(response, _TOKEN_COOKIE, request, samesite="strict")
+    response.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google",
+                           httponly=True, secure=_over_https(request), samesite="lax")
     return response
 
 
 @app.get("/api/auth/me")
-async def account_me(request: Request):
+def account_me(request: Request):
     """Who is signed in, and whether this server uses accounts at all."""
     from memory import account_email
-    from memory.accounts import MAX_PASSWORD, MIN_PASSWORD, accounts_exist
+    from memory.accounts import MAX_PASSWORD, MIN_PASSWORD
 
-    user = _current_user(request)
-    return {"accounts": accounts_exist(), "signup_open": bool(config.ALLOW_SIGNUP),
+    return {**_session_state(request), "signup_open": bool(config.ALLOW_SIGNUP),
+            "hosted": config.HOSTED,
             "email_configured": account_email.configured(),
             "password_policy": {"min_length": MIN_PASSWORD, "max_length": MAX_PASSWORD,
                                 "lowercase": True, "uppercase": True,
-                                "number": True, "symbol": True},
-            "user": user.as_dict() if user else None}
+                                "number": True, "symbol": True}}
 
 
 @app.get("/api/access/tokens")
@@ -2364,7 +2418,6 @@ async def make_backup():
     return {"status": "ok", "file": path.as_posix(), "bytes": path.stat().st_size}
 
 
-@app.on_event("startup")
 async def _recover_interrupted_runs() -> None:
     """
     Runs belonging to a server that is gone. Each one gets its allowance place
@@ -2402,10 +2455,9 @@ async def _recover_interrupted_runs() -> None:
             await asyncio.sleep(_RECOVERY_SWEEP_S)
             await sweep(first=False)
 
-    asyncio.create_task(keep_sweeping())
+    await keep_sweeping()
 
 
-@app.on_event("startup")
 async def _daily_backup() -> None:
     from memory.backup import backup_if_stale
     try:
@@ -2445,16 +2497,18 @@ def _websocket_may_watch(session_id: str, websocket: WebSocket) -> bool:
     if not accounts_exist():
         return True
     user = user_from_cookie(websocket.cookies.get(ACCOUNT_COOKIE))
-    if user is None:
+    if user is None or not user.email_verified:
         return False
     owner = NoteDB().session_owner(session_id)
-    return owner in ("", user.user_id) and owner is not None
+    return _owns_resource(user, owner)
 
 
 @app.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
+    from ui.access import locked
+
     query_token = websocket.query_params.get("token") if not config.HOSTED else None
-    if config.UI_TOKEN and not _token_ok(query_token or websocket.cookies.get(_TOKEN_COOKIE)):
+    if locked() and not _token_ok(query_token or websocket.cookies.get(_TOKEN_COOKIE)):
         await websocket.close(code=1008)      # HTTP middleware does not see websockets
         return
     if not _websocket_may_watch(session_id, websocket):

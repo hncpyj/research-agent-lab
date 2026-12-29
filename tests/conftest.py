@@ -102,6 +102,7 @@ def _no_sockets(request, monkeypatch):
 
 
 def pytest_configure(config):        # pytest passes its own config object here
+    config.addinivalue_line("markers", "slow: longer running local test")
     config.addinivalue_line(
         "markers", "real_data: this test deliberately uses the real data folder")
     config.addinivalue_line(

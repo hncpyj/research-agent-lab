@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>ResearchAgentLab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23168a96'/%3E%3Ctext x='7' y='24' font-size='22' fill='white'%3ER%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <style>
@@ -68,6 +69,7 @@ input:focus, textarea:focus { border-color: var(--accent); }
 
 /* ── Layout ── */
 #app { display: flex; flex-direction: column; height: 100vh; }
+#app[hidden] ~ .modal-overlay, #app[hidden] ~ #toast-container { display: none; }
 
 /* Navbar */
 #navbar {
@@ -198,6 +200,10 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .notice b { color: var(--text-0); }
 
 /* sign-in */
+#auth-status {
+  position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  gap: 12px; color: var(--text-1); background: var(--bg-0); z-index: 600;
+}
 #login-screen, #account-screen {
   position: fixed; inset: 0; background: var(--bg-0); z-index: 500;
   display: none; align-items: center; justify-content: center; padding: 24px;
@@ -1623,6 +1629,11 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
 </head>
 <body>
 
+<div id="auth-status" role="status">
+  <span id="auth-message">Checking your session…</span>
+  <button type="button" class="btn-secondary" id="auth-retry" hidden>Try again</button>
+</div>
+
 <!-- Sign in: shown when this server asks for a token -->
 <div id="login-screen">
   <form class="login-box" onsubmit="submitLogin(event)">
@@ -1646,6 +1657,7 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
 <div id="account-screen">
   <form class="login-box" onsubmit="submitAccount(event)">
     <h1 id="account-title">Create owner account</h1>
+    <a id="account-continue" href="/app" hidden></a>
     <p id="account-intro">Create the first account for this private server.</p>
     <div class="field" id="account-email-wrap" style="max-width:none;margin:0">
       <label for="account-email" data-i18n="account.email">Email</label>
@@ -1680,7 +1692,7 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
   </form>
 </div>
 
-<div id="app">
+<div id="app" hidden>
 
   <!-- Navbar -->
   <nav id="navbar">
@@ -3118,68 +3130,127 @@ document.addEventListener('DOMContentLoaded', () => {
 // The page is always served; what is behind it is not. If this server asks for
 // a token, everything else waits until one is accepted.
 let _locked = false;
+let _hosted = false;
 let _signupOpen = false;
 let _accountsExist = false;
 let _currentAccount = null;
 let _accountCredentials = [];
 let _credentialProvider = '';
 let _editingCredentialId = '';
+const workspace = document.getElementById('app');
+const authStatus = document.getElementById('auth-status');
+const authRetry = document.getElementById('auth-retry');
+const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ra-session') : null;
+
+function leaveWorkspace(path) {
+  showAuthStatus('Checking your session…');
+  window.location.replace(path);
+}
+
+// Cookies are shared across tabs. Never reuse one account's DOM for another.
+if (authChannel) authChannel.onmessage = event => {
+  const resume = document.getElementById('account-continue');
+  if (!resume.hidden && resume.dataset.userId !== event.data) {
+    resume.hidden = true;
+    resume.textContent = '';
+    delete resume.dataset.userId;
+  }
+  if (_currentAccount && event.data !== _currentAccount.user_id) {
+    leaveWorkspace(event.data ? '/app' : '/login');
+  }
+};
+
+function showAuthStatus(message, retry) {
+  workspace.hidden = true;
+  if (state.ws) {
+    state.ws.close();
+    state.ws = null;
+  }
+  document.getElementById('auth-message').textContent = message;
+  authRetry.hidden = !retry;
+  authRetry.onclick = retry || null;
+  authStatus.hidden = false;
+}
+
+// A page restored by Back can contain a workspace from before sign-out.
+window.addEventListener('pagehide', () => { workspace.hidden = true; });
+window.addEventListener('pageshow', event => {
+  if (event.persisted) window.location.reload();
+});
 
 // One place catches "your token stopped working": every request in this page,
 // including the ones written before there was a login screen, goes through it.
 const _rawFetch = window.fetch.bind(window);
-window.fetch = async (...args) => {
-  const response = await _rawFetch(...args);
-  const path = String(args[0]);
-  const authenticationRequest = path.includes('/api/login') || path.includes('/api/auth/');
-  if (response.status === 401 && !authenticationRequest) startApp();
+window.fetch = async (input, options) => {
+  const privateRequest = _currentAccount && typeof input === 'string' && input.startsWith('/api/');
+  if (privateRequest) {
+    const headers = new Headers(options?.headers);
+    headers.set('X-Expected-Account', _currentAccount.user_id);
+    options = {...options, headers};
+  }
+  const response = await _rawFetch(input, options);
+  if (privateRequest && !workspace.hidden) {
+    if (response.headers.get('X-Account-Changed')) leaveWorkspace('/app');
+    else if (response.status === 401) leaveWorkspace('/login');
+  }
   return response;
 };
 
-async function startApp() {
-  let state = {locked: false, signed_in: true};
+async function startApp(expectedUserId) {
+  showAuthStatus('Checking your session…');
+  _currentAccount = null;
   try {
-    const r = await fetch('/api/access/state');
-    state = await r.json();
-  } catch(e) {}
-  _locked = !!state.locked;
-  _googleSignIn = !!state.google_sign_in;
-  const accountEntryPath = [
-    '/login', '/signup', '/verify-email', '/forgot-password', '/reset-password'
-  ].includes(window.location.pathname);
-  document.getElementById('btn-logout').style.display = _locked ? '' : 'none';
-  // Account entry and recovery must remain reachable without the legacy shared
-  // UI token. Private application APIs are still protected server-side.
-  if (_locked && !state.signed_in && !accountEntryPath) { showLogin(); return; }
-  hideLogin();
-
-  try {
-    const accountResponse = await fetch('/api/auth/me');
+    const accountResponse = await _rawFetch('/api/auth/me', {cache: 'no-store'});
+    if (!accountResponse.ok) throw new Error('Account check failed');
     const account = await accountResponse.json();
+    if (typeof account.accounts !== 'boolean' || typeof account.signed_in !== 'boolean') {
+      throw new Error('Invalid account state');
+    }
+    _locked = !!account.locked;
+    _hosted = !!account.hosted;
+    document.getElementById('backup-panel').hidden = _hosted;
+    document.getElementById('access-token-panel').hidden = _hosted || account.accounts;
+    _googleSignIn = !!account.google_sign_in;
     _signupOpen = !!account.signup_open;
-    _accountsExist = !!account.accounts;
-    _currentAccount = account.user || null;
-    document.getElementById('btn-logout').style.display = (_locked || account.user) ? '' : 'none';
-    updateProfileMenu();
+    _accountsExist = account.accounts;
+    authStatus.hidden = true;
+    hideLogin();
     if (window.location.pathname === '/verify-email') { completeEmailVerification(); return; }
     if (window.location.pathname === '/reset-password') { showAccount('reset'); return; }
     if (window.location.pathname === '/forgot-password') { showAccount('forgot'); return; }
-    if (!account.accounts) { showAccount('signup'); return; }
-    if (!account.user) {
-      const requestedSignup = window.location.pathname === '/signup';
+    const entry = ['/login', '/signup'].includes(window.location.pathname);
+    if (account.token_required && (!entry || account.user || !account.accounts)) {
+      showLogin();
+      return;
+    }
+    const verified = account.accounts && account.signed_in && account.user?.user_id && account.user.email_verified === true;
+    if (expectedUserId && (!verified || expectedUserId !== account.user.user_id)) {
+      showAuthStatus('The active account changed. Please sign in again.', () => leaveWorkspace('/login'));
+      return;
+    }
+    if (!verified || entry) {
+      const signup = !account.accounts || (window.location.pathname === '/signup' && _signupOpen);
       const refused = new URLSearchParams(window.location.search).get('error');
-      showAccount(requestedSignup && _signupOpen ? 'signup' : 'login');
+      const resume = document.getElementById('account-continue');
+      resume.hidden = !verified;
+      resume.dataset.userId = verified ? account.user.user_id : '';
+      resume.textContent = verified ? 'Continue as ' + account.user.email : '';
+      showAccount(signup ? 'signup' : 'login');
       if (refused) {
         document.getElementById('account-error').textContent = refused;
         history.replaceState({}, '', window.location.pathname);
       }
       return;
     }
+    _currentAccount = account.user;
+    updateProfileMenu();
+    authChannel?.postMessage(account.user.user_id);
   } catch(e) {
-    showAccount('login');
+    showAuthStatus('Could not check your session.', () => startApp(expectedUserId));
     return;
   }
   hideAccount();
+  workspace.hidden = false;
   loadProjects();
   loadSessions();
   loadApiSetting();
@@ -3316,7 +3387,7 @@ async function submitAccount(event) {
     confirm.value = '';
     history.replaceState({}, '', '/app');
     hideAccount();
-    startApp();
+    startApp(result.user.user_id);
   } catch(e) { err.textContent = t('account.unreachable'); }
   finally {
     submit.disabled = false;
@@ -3344,9 +3415,10 @@ async function completeEmailVerification() {
       err.textContent = detail;
       return;
     }
+    const result = await r.json();
     history.replaceState({}, '', '/app');
     hideAccount();
-    startApp();
+    startApp(result.user.user_id);
   } catch(e) { err.textContent = t('account.unreachable'); }
 }
 
@@ -3366,16 +3438,24 @@ async function resendVerification() {
 }
 
 async function logout() {
-  try { await _rawFetch('/api/auth/logout', {method: 'POST'}); } catch(e) {}
-  try { await _rawFetch('/api/logout', {method: 'POST'}); } catch(e) {}
-  window.location.assign('/login');
+  showAuthStatus('Signing out…');
+  try {
+    const headers = _currentAccount ? {'X-Expected-Account': _currentAccount.user_id} : {};
+    const response = await _rawFetch('/api/auth/logout', {method: 'POST', headers});
+    if (response.headers.get('X-Account-Changed')) { leaveWorkspace('/login'); return; }
+    if (!response.ok) throw new Error('Sign-out failed');
+    authChannel?.postMessage(null);
+    leaveWorkspace('/login');
+  } catch(e) {
+    showAuthStatus('Could not sign out. Your session may still be active.', logout);
+  }
 }
 
 /** Every fetch for a signed-in page goes through here, so an expired session
     shows the sign-in screen instead of an empty page. */
 async function api(path, options) {
   const r = await fetch(path, options);
-  if (r.status === 401) { await startApp(); throw new Error('unauthorised'); }
+  if (r.status === 401) throw new Error('unauthorised');
   return r;
 }
 
@@ -3385,12 +3465,13 @@ async function api(path, options) {
 const VIEWS = {
   research:  {el: 'body',           load: null},
   dashboard: {el: 'view-dashboard', load: () => loadDashboard()},
-  manage:    {el: 'view-manage',    load: async () => { await loadProjects(); loadManage(); loadBackups(); }},
+  manage:    {el: 'view-manage',    load: async () => { await loadProjects(); loadManage(); if (!_hosted) loadBackups(); }},
   settings:  {el: 'view-settings',  load: async () => {
-    loadAccountSettings(); loadTokens(); loadEnvironment();
+    loadAccountSettings(); loadEnvironment();
+    if (!_hosted && !_accountsExist) loadTokens();
     await loadSettingsPanel();
     await loadApiKeys();
-    if (!(window._settingsSnapshot || {}).hosted) loadLocalModels();
+    if (!_hosted) loadLocalModels();
   }},
   account:   {el: 'view-account', load: null},
 };
@@ -3424,8 +3505,7 @@ const PROVIDER_META = {
 };
 
 function updateProfileMenu() {
-  const user = _currentAccount || {};
-  const email = user.email || 'Local account';
+  const email = _currentAccount.email;
   const local = email.split('@')[0] || 'User';
   const displayName = local.replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const initial = (displayName.trim()[0] || 'U').toUpperCase();
@@ -3478,6 +3558,7 @@ function showAccountPage(page, push = true) {
 }
 
 window.addEventListener('popstate', () => {
+  if (workspace.hidden) return;
   if (window.location.pathname.startsWith('/app/account/')) {
     openAccountConsole(window.location.pathname.split('/').filter(Boolean).pop(), false);
   } else {
@@ -3746,9 +3827,10 @@ async function loadAccountBilling() {
 }
 
 function loadAccountProfile() {
-  const user = _currentAccount || {};
-  document.getElementById('profile-email').textContent = user.email || 'Local account';
-  document.getElementById('profile-verification').textContent = user.email_verified === false ? 'Not verified' : 'Verified';
+  const user = _currentAccount;
+  if (!user) return;
+  document.getElementById('profile-email').textContent = user.email;
+  document.getElementById('profile-verification').textContent = user.email_verified ? 'Verified' : 'Not verified';
   document.getElementById('profile-created').textContent = user.created_at ? user.created_at.slice(0, 16).replace('T', ' ') : '—';
 }
 
@@ -4075,7 +4157,7 @@ async function loadAccountSettings() {
     const panel = document.getElementById('account-settings-panel');
     const tokenPanel = document.getElementById('access-token-panel');
     panel.style.display = state.user ? '' : 'none';
-    tokenPanel.style.display = state.accounts ? 'none' : '';
+    tokenPanel.hidden = _hosted || state.accounts;
     if (state.user) {
       const verified = state.user.email_verified ? 'verified' : 'not verified';
       document.getElementById('account-settings-summary').textContent = `${state.user.email} · ${verified}`;
@@ -4639,6 +4721,7 @@ async function toggleApi() {
 async function loadSessions() {
   try {
     const r = await fetch('/api/sessions');
+    if (!r.ok) return [];
     const data = await r.json();
     state.sessions = data.sessions;
     renderSessionList();
@@ -4709,17 +4792,22 @@ async function openSession(sessionId) {
 
   try {
     const r = await fetch(`/api/sessions/${sessionId}`);
+    if (!r.ok) throw new Error('Session unavailable');
     const data = await r.json();
+    if (state.currentId !== sessionId) return;
     applySessionData(data);
     await loadApiSetting();
   } catch(e) {
     toast(t('app.loadSessionFailed'), 'error');
+    return;
   }
 
   // Check if running
   try {
     const sr = await fetch(`/api/sessions/${sessionId}/status`);
+    if (!sr.ok) return;
     const sd = await sr.json();
+    if (state.currentId !== sessionId || workspace.hidden) return;
     showInterrupted(sd.interrupted);
     if (sd.running) {
       setResumeBtn('running');
@@ -5008,6 +5096,7 @@ function connectWS(sessionId) {
   };
 
   ws.onmessage = e => {
+    if (state.ws !== ws || workspace.hidden) return;
     try {
       const msg = JSON.parse(e.data);
       handleEvent(msg);
@@ -5021,6 +5110,7 @@ function connectWS(sessionId) {
   };
 
   ws.onclose = () => {
+    if (state.ws !== ws || workspace.hidden) return;
     appendLog('— Connection closed', 'dim');
     state.ws = null;
     // Re-check session status and restore button accordingly

@@ -84,6 +84,8 @@ def _read_cookie(value: str | None) -> dict:
         state, verifier, issued = data["state"], data["verifier"], int(data["issued"])
     except Exception as exc:
         raise GoogleAuthError("This sign-in did not start here. Try again.") from exc
+    if not (isinstance(state, str) and state.isascii() and isinstance(verifier, str) and verifier):
+        raise GoogleAuthError("This sign-in did not start here. Try again.")
     if time.time() - issued > STATE_TTL_S:
         raise GoogleAuthError("This sign-in took too long. Try again.")
     return {"state": state, "verifier": verifier}
@@ -100,6 +102,8 @@ def _post(url: str, fields: dict) -> dict:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
         raise GoogleAuthError(f"Google refused the sign-in ({exc.code}).") from exc
+    except ValueError as exc:
+        raise GoogleAuthError("Google returned an unreadable response. Try again.") from exc
     except OSError as exc:
         raise GoogleAuthError("Could not reach Google to complete sign-in.") from exc
 
@@ -108,7 +112,10 @@ def _claims(id_token: str) -> dict:
     try:
         payload = id_token.split(".")[1]
         payload += "=" * (-len(payload) % 4)
-        return json.loads(base64.urlsafe_b64decode(payload.encode()).decode())
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode()).decode())
+        if not isinstance(claims, dict):
+            raise ValueError("Expected an object")
+        return claims
     except Exception as exc:
         raise GoogleAuthError("Google returned a sign-in token this server could not read.") from exc
 
@@ -122,7 +129,7 @@ def finish(code: str, state: str, cookie: str | None) -> dict:
     if not config.google_oauth_configured():
         raise GoogleAuthError("Google sign-in is not configured on this server.")
     kept = _read_cookie(cookie)
-    if not code or not state or not secrets.compare_digest(state, kept["state"]):
+    if not code or not state or not state.isascii() or not secrets.compare_digest(state, kept["state"]):
         raise GoogleAuthError("This sign-in did not start here. Try again.")
 
     tokens = _post(TOKEN_ENDPOINT, {
@@ -133,19 +140,19 @@ def finish(code: str, state: str, cookie: str | None) -> dict:
         "grant_type": "authorization_code",
         "redirect_uri": redirect_uri(),
     })
-    id_token = tokens.get("id_token")
+    id_token = tokens.get("id_token") if isinstance(tokens, dict) else None
     if not id_token:
         raise GoogleAuthError("Google did not return an identity for this sign-in.")
 
     claims = _claims(id_token)
     if claims.get("aud") != config.GOOGLE_CLIENT_ID:
         raise GoogleAuthError("That sign-in token was issued for a different application.")
-    if claims.get("iss") not in ISSUERS:
+    if not isinstance(claims.get("iss"), str) or claims["iss"] not in ISSUERS:
         raise GoogleAuthError("That sign-in token did not come from Google.")
     try:
         if int(claims.get("exp", 0)) < time.time():
             raise GoogleAuthError("That sign-in token has expired. Try again.")
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise GoogleAuthError("That sign-in token has no valid expiry.") from exc
 
     verified = claims.get("email_verified")

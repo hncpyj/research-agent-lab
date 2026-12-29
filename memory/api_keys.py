@@ -117,7 +117,10 @@ def normalize_gateway_url(value: str, *, hosted: bool | None = None) -> str:
 
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = database.connect(db_path)
+    return database.prepare_connection(database.connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_api_keys (
@@ -179,8 +182,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
             )
         conn.execute("INSERT INTO api_key_schema_migrations (name, applied_at) VALUES (?, ?)",
                      ("multiple_credentials_v1", _now()))
-    conn.commit()
-    return conn
 
 
 def _now() -> str:

@@ -44,7 +44,7 @@ class CostTracker:
     def __init__(self, db_path: Path | None = None) -> None:
         # Resolved now, not at import time — see the note in memory/note_db.py.
         self._db_path = db_path
-        self._init_table()
+        database.ensure_schema(__name__, self._init_table, postgres=database.using_postgres(db_path))
 
     # ------------------------------------------------------------------
     # Public API

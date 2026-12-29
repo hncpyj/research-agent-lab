@@ -407,6 +407,12 @@ def _secret() -> bytes:
     return secret
 
 
+def google_bootstrap_signature(state_cookie: str) -> str:
+    """Bind first-owner approval to one short-lived Google sign-in attempt."""
+    payload = b"google-bootstrap:" + state_cookie.encode()
+    return hmac.new(_secret(), payload, hashlib.sha256).hexdigest()
+
+
 def issue_cookie(user: User, days: int = SESSION_DAYS) -> str:
     """A signed 'this is who you are, until then' string."""
     expires = int(time.time()) + days * 86400
@@ -417,7 +423,7 @@ def issue_cookie(user: User, days: int = SESSION_DAYS) -> str:
 
 def user_from_cookie(value: str | None, db_path: Path | None = None) -> User | None:
     """Who this cookie belongs to, or None if it is missing, altered or expired."""
-    if not value:
+    if not value or not value.isascii():
         return None
     try:
         user_id, auth_version, expires, signature = value.rsplit(".", 3)

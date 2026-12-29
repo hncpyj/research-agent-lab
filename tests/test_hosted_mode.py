@@ -192,3 +192,40 @@ def test_everything_the_server_imports_is_declared():
                         undeclared[name] = str(Path(path).relative_to(config.BASE_DIR))
 
     assert not undeclared, f"imported but not in requirements.txt: {undeclared}"
+
+
+def test_the_container_listens_on_both_address_families():
+    """A platform proxy that reaches the container over IPv6 finds nothing
+    accepting on an IPv4-only socket, and the request dies before the
+    application sees it: no access log line, no error, nothing to debug.
+    asyncio sets IPV6_V6ONLY on every socket it makes, so uvicorn cannot be
+    asked for a dual-stack listener -- run_ui builds one and hands it over."""
+    import socket
+    from run_ui import _dual_stack_socket
+
+    assert _dual_stack_socket("127.0.0.1", 0) is None, "loopback needs no dual stack"
+
+    if not socket.has_dualstack_ipv6():
+        pytest.skip("no dual-stack IPv6 on this machine")
+
+    for host in ("::", "0.0.0.0"):
+        sock = _dual_stack_socket(host, 0)
+        assert sock is not None, host
+        with sock:
+            assert sock.family == socket.AF_INET6, host
+            assert sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 0, host
+
+
+def test_the_dockerfile_exposes_the_port_it_listens_on():
+    """A platform with no explicit target port reads EXPOSE to decide which
+    port to dial. If it names a port the process does not listen on, every
+    health check fails without a request reaching the application."""
+    import re
+    from pathlib import Path
+
+    text = (Path(config.BASE_DIR) / "Dockerfile").read_text(encoding="utf-8")
+    exposed = re.search(r"^EXPOSE (\d+)", text, re.M)
+    default = re.search(r"--port \$\{PORT:-(\d+)\}", text)
+    assert exposed and default, "Dockerfile must state both"
+    assert exposed.group(1) == default.group(1), (
+        f"EXPOSE {exposed.group(1)} but the server defaults to {default.group(1)}")

@@ -182,16 +182,21 @@ def test_the_server_refuses_to_serve_the_network_without_a_token(monkeypatch):
 
 def test_hosted_startup_does_not_print_the_access_token(monkeypatch, capsys):
     import run_ui
-    import uvicorn
 
     monkeypatch.setattr(config, "HOSTED", True)
     monkeypatch.setattr(config, "UI_TOKEN", "never-print-this-token")
     monkeypatch.setattr(sys, "argv", ["run_ui.py", "--host", "0.0.0.0", "--no-browser"])
-    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+    # _serve, not uvicorn.run: a dual-stack bind does not go through
+    # uvicorn.run, and patching that alone let this test start a real server
+    # on 0.0.0.0 and hang the suite.
+    served = []
+    monkeypatch.setattr(run_ui, "_serve",
+                        lambda sock, **kw: served.append(kw) or (sock and sock.close()))
 
     run_ui.main()
 
     output = capsys.readouterr().out
+    assert served, "the server must actually have been asked to start"
     assert "never-print-this-token" not in output
     assert "?token=" not in output
 

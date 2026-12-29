@@ -43,6 +43,46 @@ def _loopback(host: str) -> bool:
         return False
 
 
+def _dual_stack_socket(host: str, port: int):
+    """
+    A listening socket that accepts both IPv4 and IPv6, or None.
+
+    asyncio sets IPV6_V6ONLY on every AF_INET6 socket it creates, so asking
+    uvicorn to bind "::" would listen on IPv6 *only* and refuse IPv4. Binding
+    "0.0.0.0" has the mirror problem: a proxy that reaches the container over
+    IPv6 finds nothing accepting, and every request fails before it reaches
+    the application -- no log line, nothing to debug. Building the socket here
+    and handing it to uvicorn is the only way to get both.
+    """
+    import socket
+    if host not in ("::", "0.0.0.0") or not socket.has_dualstack_ipv6():
+        return None
+    try:
+        return socket.create_server(("::", port), family=socket.AF_INET6,
+                                    dualstack_ipv6=True, reuse_port=False)
+    except OSError:                                # no IPv6 on this host
+        return None
+
+
+def _serve(sock, **kwargs) -> None:
+    """
+    The single place the server actually starts listening, so a test has one
+    thing to intercept. There are two paths because uvicorn.run() cannot be
+    given a socket, and a socket is the only way to get a dual-stack listener.
+    """
+    import uvicorn
+    if sock is None:
+        uvicorn.run("ui.app:app", **kwargs)
+        return
+    with sock:
+        # uvicorn prints no "Uvicorn running on ..." line when it is handed a
+        # socket, and that line is the only evidence in a deployment log of
+        # what the process is actually accepting on. Print it here.
+        bound = sock.getsockname()
+        print(f"  Listening on [{bound[0]}]:{bound[1]} (IPv4 and IPv6)", flush=True)
+        uvicorn.Server(uvicorn.Config("ui.app:app", **kwargs)).run(sockets=[sock])
+
+
 def main():
     args = parse_args()
 
@@ -102,8 +142,7 @@ def main():
             webbrowser.open(url)
         threading.Thread(target=open_browser, daemon=True).start()
 
-    uvicorn.run(
-        "ui.app:app",
+    run_kwargs = dict(
         host=args.host,
         port=args.port,
         reload=args.reload,
@@ -123,6 +162,9 @@ def main():
         proxy_headers=True,
         forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"),
     )
+
+    _serve(None if args.reload else _dual_stack_socket(args.host, args.port),
+           **run_kwargs)
 
 
 if __name__ == "__main__":

@@ -64,11 +64,19 @@ def main():
         try:
             from memory.accounts import accounts_exist
             account_auth_ready = accounts_exist()
-        except Exception:
+        except Exception as exc:
+            # Swallowing this silently turns every database problem into the
+            # generic refusal below, which names no cause and leaves a failed
+            # deployment with nothing to go on.
+            print(f"  Could not read accounts: {type(exc).__name__}: {exc}")
             account_auth_ready = False
     if (not _loopback(args.host) and not config.UI_TOKEN and
             not account_auth_ready and not args.allow_insecure):
+        from memory import database
+        backend = ("PostgreSQL via DATABASE_URL" if database.using_postgres()
+                   else f"SQLite under DATA_DIR={config.DATA_DIR}")
         print(f"\n  Refusing to serve on {args.host} with no access gate configured.")
+        print(f"  HOSTED={config.HOSTED}  database={backend}")
         print("  Set UI_TOKEN, bootstrap an owner account on persistent storage, or pass")
         print("  --allow-insecure only when this network is trusted.\n")
         sys.exit(2)

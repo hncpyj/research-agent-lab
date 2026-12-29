@@ -118,6 +118,10 @@ def client(monkeypatch):
 
     monkeypatch.setattr(config, "UI_TOKEN", "s3cret-token")
     monkeypatch.setattr(config, "HOSTED", False)
+    # A developer with Google sign-in configured in .env would otherwise see
+    # a different access state than this test describes.
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "")
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_SECRET", "")
     return TestClient(ui_app.app)
 
 

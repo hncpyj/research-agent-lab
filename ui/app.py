@@ -48,7 +48,21 @@ app = FastAPI(title="ResearchAgentLab", version="1.0.0")
 if config.ALLOWED_HOSTS:
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
+    class _TrustedHostExceptHealth(TrustedHostMiddleware):
+        """A platform's health probe reaches the container directly, so it
+        carries the platform's own Host header rather than the public domain
+        (Railway sends healthcheck.railway.app). Refusing it fails every
+        deploy with nothing in the log, because answering 400 is not an error
+        the application can see. /health states only whether the process and
+        its database are up, so it has nothing to protect."""
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] == "http" and scope.get("path") == "/health":
+                await self.app(scope, receive, send)
+                return
+            await super().__call__(scope, receive, send)
+
+    app.add_middleware(_TrustedHostExceptHealth, allowed_hosts=config.ALLOWED_HOSTS)
 
 # Static files
 _static_dir = Path(__file__).parent / "static"

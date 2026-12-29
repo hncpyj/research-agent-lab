@@ -234,3 +234,29 @@ def test_there_is_a_health_check_that_leaks_nothing(client):
     r = client.get("/health")
     assert r.status_code == 200
     assert set(r.json()) == {"status", "database"}
+
+
+# --- the platform's health probe -----------------------------------------------
+
+def test_health_answers_any_host_but_the_rest_still_refuses(monkeypatch):
+    """A deployment platform probes the container directly, so its request
+    carries the platform's own Host header, not the public domain. Refusing it
+    fails every deploy with nothing in the log, because a 400 is not an error
+    the application itself can see."""
+    import importlib
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "ALLOWED_HOSTS", ["app.example.test"])
+    import ui.app as ui_app
+    importlib.reload(ui_app)
+    try:
+        client = TestClient(ui_app.app)
+        for host in ("app.example.test", "healthcheck.railway.app", "somewhere.else"):
+            assert client.get("/health", headers={"Host": host}).status_code == 200, host
+        # Everything else still answers only to the configured domain.
+        assert client.get("/", headers={"Host": "app.example.test"}).status_code == 200
+        for path in ("/", "/login", "/api/access/state"):
+            assert client.get(path, headers={"Host": "somewhere.else"}).status_code == 400, path
+    finally:
+        monkeypatch.undo()
+        importlib.reload(ui_app)

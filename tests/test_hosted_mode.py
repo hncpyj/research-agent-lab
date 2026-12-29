@@ -112,8 +112,11 @@ def test_a_request_for_another_hostname_is_refused(tmp_path):
         "from fastapi.testclient import TestClient\n"
         "import ui.app as ui_app\n"
         "c = TestClient(ui_app.app)\n"
-        "print(c.get('/health', headers={'host': 'somewhere-else.example'}).status_code,\n"
-        "      c.get('/health', headers={'host': 'app.researchagentlab.com'}).status_code)\n"
+        "print(c.get('/', headers={'host': 'somewhere-else.example'}).status_code,\n"
+        "      c.get('/', headers={'host': 'app.researchagentlab.com'}).status_code,\n"
+        # /health is deliberately exempt: a platform's health probe reaches the
+        # container directly and carries the platform's own Host header.
+        "      c.get('/health', headers={'host': 'somewhere-else.example'}).status_code)\n"
     )
     python_path = os.pathsep.join(
         part for part in (str(config.BASE_DIR), os.environ.get("PYTHONPATH", "")) if part)
@@ -123,7 +126,7 @@ def test_a_request_for_another_hostname_is_refused(tmp_path):
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                           cwd=str(config.BASE_DIR), env=env, timeout=120)
     assert done.returncode == 0, done.stderr[-800:]
-    assert done.stdout.split() == ["400", "200"]
+    assert done.stdout.split() == ["400", "200", "200"]
 
 
 def test_a_laptop_answers_to_anything(tmp_path, monkeypatch):

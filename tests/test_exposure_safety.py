@@ -260,3 +260,22 @@ def test_health_answers_any_host_but_the_rest_still_refuses(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(ui_app)
+
+
+def test_signing_out_clears_the_cookie_it_set():
+    """A delete_cookie() with weaker attributes than the cookie it replaces is
+    one a browser may keep: Starlette defaults to no Secure and no HttpOnly,
+    while the session cookie is set with both behind HTTPS. Signing out then
+    left the person signed in with no way out."""
+    from fastapi.testclient import TestClient
+    import ui.app as ui_app
+
+    client = TestClient(ui_app.app)
+    https = {"x-forwarded-proto": "https"}
+    for path, cookie in (("/api/auth/logout", "ra_user"), ("/api/logout", "ra_token")):
+        header = client.post(path, headers=https).headers["set-cookie"]
+        assert header.startswith(f'{cookie}='), header
+        assert "Max-Age=0" in header, header
+        assert "Path=/" in header, header
+        assert "Secure" in header, f"{path} must clear a Secure cookie as Secure: {header}"
+        assert "HttpOnly" in header, f"{path} must clear an HttpOnly cookie as HttpOnly: {header}"

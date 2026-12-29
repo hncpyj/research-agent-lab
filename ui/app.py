@@ -1020,6 +1020,20 @@ def _over_https(request: Request) -> bool:
     return (proto or request.url.scheme) == "https"
 
 
+def _clear_cookie(response: Response, name: str, request: Request,
+                  samesite: str = "lax") -> None:
+    """
+    Delete a cookie with the attributes it was set with.
+
+    delete_cookie() defaults to no Secure and no HttpOnly, so the expiry was
+    sent as a weaker cookie than the one it had to replace. A browser is
+    entitled to keep the original, and signing out then leaves the session
+    cookie in place -- the person stays signed in with no way to get out.
+    """
+    response.delete_cookie(name, path="/", httponly=True, samesite=samesite,
+                           secure=_over_https(request))
+
+
 def _set_account_cookie(response: Response, user, request: Request) -> None:
     """The signed 'who you are' cookie, secure once there is HTTPS in front."""
     from memory.accounts import SESSION_DAYS, issue_cookie
@@ -1251,9 +1265,9 @@ async def login(req: LoginRequest, request: Request):
 
 
 @app.post("/api/logout")
-async def logout():
+async def logout(request: Request):
     response = Response(content=json.dumps({"status": "ok"}), media_type="application/json")
-    response.delete_cookie(_TOKEN_COOKIE)
+    _clear_cookie(response, _TOKEN_COOKIE, request, samesite="strict")
     return response
 
 
@@ -1492,9 +1506,9 @@ async def update_password(req: PasswordChangeRequest, request: Request):
 
 
 @app.post("/api/auth/logout")
-async def account_logout():
+async def account_logout(request: Request):
     response = Response(content=json.dumps({"status": "ok"}), media_type="application/json")
-    response.delete_cookie(ACCOUNT_COOKIE, path="/")
+    _clear_cookie(response, ACCOUNT_COOKIE, request)
     return response
 
 

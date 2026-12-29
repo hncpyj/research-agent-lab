@@ -216,6 +216,10 @@ def connect(db_path: Path | str | None = None, *, autocommit: bool = False) -> C
         # first connection after a quiet spell has to wait for it to wake.
         # Without a timeout that wait is the OS default, minutes long.
         if "connect_timeout=" not in url:
+            # A value pasted into a deployment dashboard can end in a stray "?"
+            # or "&". Appending to that makes an empty query part, which the
+            # driver rejects with an error that says nothing about the cause.
+            url = url.rstrip("?&")
             url += ("&" if "?" in url else "?") + f"connect_timeout={CONNECT_TIMEOUT_S}"
         conn = psycopg.connect(url, autocommit=autocommit)
         return ConnectionAdapter(conn, True)

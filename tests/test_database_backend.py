@@ -118,3 +118,24 @@ def test_sqlite_keeps_its_literal_percent():
     adapter.postgres = False
     sql = "SELECT * FROM t WHERE model LIKE 'local:%' AND id = ?"
     assert adapter._sql(sql) == sql
+
+
+def test_a_trailing_separator_does_not_become_an_empty_query_part(monkeypatch):
+    """A URL pasted into a deployment dashboard can end in "?" or "&".
+    Appending to that produced an empty query part, which the driver rejects
+    with an error that names neither the variable nor the stray character."""
+    cases = {
+        "postgresql://u:p@host/db?sslmode=require&": "?sslmode=require&connect_timeout=",
+        "postgresql://u:p@host/db?": "?connect_timeout=",
+        "postgresql://u:p@host/db?sslmode=require&&": "?sslmode=require&connect_timeout=",
+    }
+    for stored, expected in cases.items():
+        seen = {}
+        monkeypatch.setattr(config, "DATABASE_URL", stored)
+        monkeypatch.setattr(database, "_postgres_module",
+                            lambda: type("M", (), {"connect": staticmethod(
+                                lambda url, autocommit: seen.update(url=url) or object())}))
+        database.connect()
+        assert expected in seen["url"], stored
+        assert "&&" not in seen["url"], stored
+        assert "?&" not in seen["url"], stored

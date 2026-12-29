@@ -107,7 +107,12 @@ def main():
         host=args.host,
         port=args.port,
         reload=args.reload,
-        log_level="warning",
+        # Hosted, uvicorn's own startup line ("Uvicorn running on ...")
+        # is the only evidence in a deployment log that the socket was
+        # actually opened, and on which port. It is logged at info, so
+        # warning hides it and a failed health check looks identical to
+        # an app that never finished starting.
+        log_level="info" if config.HOSTED else "warning",
         # One worker, always: the gates, the running pipelines and the stop
         # button all live in this process's memory, so a second worker would
         # answer requests about runs it cannot see.

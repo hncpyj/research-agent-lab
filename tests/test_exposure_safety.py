@@ -236,6 +236,35 @@ def test_there_is_a_health_check_that_leaks_nothing(client):
     assert set(r.json()) == {"status", "database"}
 
 
+def test_health_only_pings_once_and_closes(client, monkeypatch):
+    from unittest.mock import Mock
+    from memory import database
+
+    conn = Mock()
+    connect = Mock(return_value=conn)
+    monkeypatch.setattr(database, "connect", connect)
+    r = client.get("/health", headers={"host": "healthcheck.railway.app"})
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "database": "ok"}
+    connect.assert_called_once_with(autocommit=True)
+    conn.execute.assert_called_once_with("SELECT 1")
+    conn.close.assert_called_once()
+
+
+def test_health_signals_database_failure_without_leaking_details(client, monkeypatch, caplog):
+    from unittest.mock import Mock
+    from memory import database
+
+    conn = Mock()
+    conn.execute.side_effect = RuntimeError("sensitive connection details")
+    monkeypatch.setattr(database, "connect", Mock(return_value=conn))
+    r = client.get("/health")
+    assert r.status_code == 503
+    assert r.json() == {"status": "degraded", "database": "unreachable"}
+    assert "sensitive connection details" not in caplog.text
+    conn.close.assert_called_once()
+
+
 # --- the platform's health probe -----------------------------------------------
 
 def test_health_answers_any_host_but_the_rest_still_refuses(monkeypatch):

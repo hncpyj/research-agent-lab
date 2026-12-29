@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import config
 
@@ -29,6 +30,41 @@ def database_url() -> str:
 
 def using_postgres(db_path: Path | str | None = None) -> bool:
     return db_path is None and database_url().startswith(("postgresql://", "postgres://"))
+
+
+_schema_lock = threading.Lock()
+_initialized: dict[str, str] = {}
+
+
+def ensure_schema(name: str, initialize: Callable[[], None], *, postgres: bool) -> None:
+    """Run committed PostgreSQL setup once per schema and process.
+
+    SQLite files can be replaced or restored in place, so keep checking them.
+    Never cache a failed migration, a connection, or any account data.
+    """
+    if not postgres:
+        initialize()
+        return
+    url = database_url()
+    with _schema_lock:
+        if _initialized.get(name) != url:
+            initialize()
+            _initialized[name] = url
+
+
+def prepare_connection(conn: ConnectionAdapter,
+                       initialize: Callable[[ConnectionAdapter], None]) -> ConnectionAdapter:
+    """Initialize a module's tables before returning its open connection."""
+    def setup():
+        initialize(conn)
+        conn.commit()
+
+    try:
+        ensure_schema(initialize.__module__, setup, postgres=conn.postgres)
+    except Exception:
+        conn.close()
+        raise
+    return conn
 
 
 def _postgres_module():

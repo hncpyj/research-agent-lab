@@ -32,7 +32,10 @@ def _now() -> str:
 
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = database.connect(db_path)
+    return database.prepare_connection(database.connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS ui_tokens (
@@ -45,7 +48,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
         )
         """
     )
-    return conn
 
 
 def mask(token: str) -> str:

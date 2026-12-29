@@ -73,7 +73,10 @@ class User:
 # --- storage -------------------------------------------------------------------
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = database.connect(db_path)
+    return database.prepare_connection(database.connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -115,8 +118,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_account_tokens_user_purpose "
                  "ON account_tokens(user_id, purpose)")
-    conn.commit()
-    return conn
 
 
 def _now() -> str:
@@ -222,7 +223,7 @@ def create_user(email: str, password: str, db_path: Path | None = None) -> User:
             )
         except database.integrity_errors() as exc:
             raise AccountError("There is already an account with that email.") from exc
-        if first:
+        if first and database.table_exists(conn, "research_sessions"):
             try:
                 adopted = conn.execute(
                     "UPDATE research_sessions SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ''",

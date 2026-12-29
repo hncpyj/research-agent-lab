@@ -40,7 +40,7 @@ class NoteDB:
         # config.SQLITE_PATH at a temporary file still wrote to the real
         # database (found 2026-09-21, after tests created 45 sessions in it).
         self._db_path = db_path
-        self._init_schema()
+        database.ensure_schema(__name__, self._init_schema, postgres=database.using_postgres(db_path))
 
     # ------------------------------------------------------------------
     # Connection helper
@@ -203,6 +203,21 @@ class NoteDB:
             "ALTER TABLE papers ADD COLUMN findings TEXT",
             "ALTER TABLE papers ADD COLUMN text_source TEXT",
         ]
+        if conn.postgres:
+            # Even ADD COLUMN IF NOT EXISTS takes an exclusive table lock.
+            # Check all three tables in one round trip before issuing any ALTER.
+            columns = {(row[0], row[1]) for row in conn.execute(
+                "SELECT table_name, column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() "
+                "AND table_name IN ('research_sessions', 'hypotheses', 'papers')")}
+            for sql in migrations:
+                _, _, table, _, _, column, *_ = sql.split()
+                if (table, column) not in columns:
+                    conn.execute(sql)
+            # Commit before the optional foreign key, which may need to roll back.
+            conn.commit()
+            self._add_artifact_session_key(conn)
+            return
         for sql in migrations:
             try:
                 conn.execute(sql)

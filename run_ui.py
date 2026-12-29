@@ -61,6 +61,7 @@ def main():
     # brand-new public deployment from letting the first visitor claim owner.
     account_auth_ready = False
     if config.HOSTED and not config.UI_TOKEN:
+        print("Checking hosted account access before binding", flush=True)
         try:
             from memory.accounts import accounts_exist
             account_auth_ready = accounts_exist()
@@ -68,7 +69,7 @@ def main():
             # Swallowing this silently turns every database problem into the
             # generic refusal below, which names no cause and leaves a failed
             # deployment with nothing to go on.
-            print(f"  Could not read accounts: {type(exc).__name__}: {exc}")
+            print(f"  Could not read accounts: {type(exc).__name__}", flush=True)
             account_auth_ready = False
     if (not _loopback(args.host) and not config.UI_TOKEN and
             not account_auth_ready and not args.allow_insecure):

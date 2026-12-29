@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 import config
 from memory import database
 
@@ -27,6 +29,50 @@ def test_default_connection_uses_sqlite_without_database_url(tmp_path, monkeypat
         assert conn.postgres is False
     finally:
         conn.close()
+
+
+def test_schema_setup_is_per_postgres_target_and_retries_failure(monkeypatch):
+    from memory.note_db import NoteDB
+
+    monkeypatch.setattr(database, "_initialized", {})
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://example.invalid/first")
+    attempts = []
+
+    def initialize(self):
+        attempts.append(self._db_path)
+        if len(attempts) == 1:
+            raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(NoteDB, "_init_schema", initialize)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        NoteDB()
+    NoteDB()
+    NoteDB()
+    assert attempts == [None, None]
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://example.invalid/second")
+    NoteDB()
+    path = Path("explicit.db")
+    NoteDB(path)
+    NoteDB(path)
+    assert attempts == [None, None, None, path, path]
+
+
+def test_schema_setup_never_caches_account_state(monkeypatch):
+    from unittest.mock import Mock
+    from memory import accounts
+
+    monkeypatch.setattr(database, "_initialized", {})
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://example.invalid/test")
+    conn = Mock(postgres=True)
+    conn.execute.return_value.fetchone.side_effect = [None, (1,)]
+    monkeypatch.setattr(database, "connect", lambda path: conn)
+    setup = Mock(__module__="memory.accounts")
+    monkeypatch.setattr(accounts, "_init_schema", setup)
+    assert not accounts.accounts_exist()
+    assert accounts.accounts_exist()
+    setup.assert_called_once_with(conn)
+    conn.commit.assert_called_once()
+    assert conn.close.call_count == 2
 
 
 # --- SQL that means different things in each engine --------------------------

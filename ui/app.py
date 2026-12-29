@@ -1199,16 +1199,19 @@ async def _require_account_session(request: Request, call_next):
 
 
 @app.get("/health", include_in_schema=False)
-async def health():
-    """A cheap liveness check for whatever runs this, with no session data in it."""
-    from memory.note_db import NoteDB
+def health(response: Response):
+    """Check connectivity in a worker thread without touching application tables."""
+    from contextlib import closing
+    from memory import database
+
     try:
-        NoteDB().list_sessions()
-        database = "ok"
+        with closing(database.connect(autocommit=True)) as conn:
+            conn.execute("SELECT 1").fetchone()
     except Exception as exc:
-        logger.warning("Health check could not read the database: %s", exc)
-        database = "unreachable"
-    return {"status": "ok" if database == "ok" else "degraded", "database": database}
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
+        response.status_code = 503
+        return {"status": "degraded", "database": "unreachable"}
+    return {"status": "ok", "database": "ok"}
 
 
 _SESSION_PATH = re.compile(r"^/api/sessions/([^/]+)")
@@ -1371,8 +1374,8 @@ async def google_sign_in_start(request: Request):
 
 
 @app.get("/api/auth/google/callback", include_in_schema=False)
-async def google_sign_in_callback(request: Request, code: str = "", state: str = "",
-                                  error: str = ""):
+def google_sign_in_callback(request: Request, code: str = "", state: str = "",
+                            error: str = ""):
     """
     Where Google returns. Signs the person in and lands them in the app.
 

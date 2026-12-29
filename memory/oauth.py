@@ -32,7 +32,10 @@ GOOGLE = "google"
 
 
 def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    conn = accounts._connect(db_path)
+    return database.prepare_connection(accounts._connect(db_path), _init_schema)
+
+
+def _init_schema(conn: database.ConnectionAdapter) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_identities (
@@ -46,8 +49,6 @@ def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
         )
         """
     )
-    conn.commit()
-    return conn
 
 
 def identities_of(user_id: str, db_path: Path | None = None) -> list[dict]:
@@ -111,7 +112,7 @@ def sign_in(provider: str, subject: str, email: str, email_verified: bool,
                 "last_login_at, email_verified_at) VALUES (?, ?, '', ?, 'free', ?, ?, ?)",
                 (user_id, email, "owner" if first else "member",
                  accounts._now(), accounts._now(), accounts._now()))
-            if first:
+            if first and database.table_exists(conn, "research_sessions"):
                 try:
                     adopted = conn.execute(
                         "UPDATE research_sessions SET owner_id = ? "

@@ -131,3 +131,41 @@ def test_unavailable_embedder_cannot_generate_placeholder_embeddings():
     assert embedder.is_loaded is False
     with pytest.raises(RuntimeError, match="no embedding backend"):
         embedder.embed("anything")
+
+
+def test_empty_collection_remains_retryable_and_recovers_old_checkpoint(monkeypatch):
+    import memory.note_db
+    import models.api_model
+    import tools.cost_tracker
+
+    db = MagicMock()
+    session = {"topic": "olfactory dysfunction covid19", "status": "started"}
+    db.get_session.side_effect = lambda sid: dict(session)
+    db.session_owner.return_value = ""
+    db.update_session.side_effect = lambda sid, **kw: session.update(kw)
+    monkeypatch.setattr(memory.note_db, "NoteDB", lambda: db)
+    monkeypatch.setattr(models.api_model, "APIModel", MagicMock())
+    monkeypatch.setattr(tools.cost_tracker, "CostTracker", MagicMock())
+    runner = SessionRunner("session", only="papers")
+    monkeypatch.setattr(runner, "_patch_consoles", lambda qc: None)
+    monkeypatch.setattr(runner, "_configure_local_fallback", lambda api: False)
+    monkeypatch.setattr(runner, "_load_papers", lambda db: [])
+    collect = MagicMock(return_value=[])
+    monkeypatch.setattr(runner, "_phase_paper_collection", collect)
+    events = []
+    monkeypatch.setattr(runner, "emit", lambda kind, data: events.append((kind, data)))
+
+    runner._run()
+    assert session["status"] == "started"
+    assert not any(kind == "phase_done" for kind, _ in events)
+
+    session["status"] = "papers_collected"
+    runner._run()
+    assert session["status"] == "started"
+    assert collect.call_count == 2
+    assert not any(kind == "phase_skip" for kind, _ in events)
+
+    collect.return_value = [_paper("one", "A paper", "An abstract")]
+    runner._run()
+    assert session["status"] == "papers_collected"
+    assert any(kind == "stage_done" for kind, _ in events)

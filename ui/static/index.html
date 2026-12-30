@@ -1643,12 +1643,12 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
     </div>
     <div class="field" id="account-password-wrap" style="max-width:none;margin:0">
       <label for="account-password" data-i18n="account.password">Password</label>
-      <input id="account-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
-      <span class="help" data-i18n="account.passwordHelp">Use 12–128 characters with uppercase, lowercase, a number, and a symbol.</span>
+      <input id="account-password" type="password" autocomplete="new-password" minlength="8" required>
+      <span class="help" data-i18n="account.passwordHelp">Use at least 8 characters.</span>
     </div>
     <div class="field" id="account-confirm-wrap" style="max-width:none;margin:0;display:none">
       <label for="account-confirm" data-i18n="account.confirmPassword">Confirm password</label>
-      <input id="account-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+      <input id="account-confirm" type="password" autocomplete="new-password" minlength="8">
     </div>
     <div class="login-error" id="account-error"></div>
     <button class="btn-primary" id="account-submit" type="submit" style="justify-content:center">Create owner account</button>
@@ -2151,16 +2151,16 @@ details.study-details summary { cursor: pointer; color: var(--text-1); font-size
       <p class="hint" id="account-settings-summary">—</p>
       <div class="field">
         <label for="current-password" data-i18n="accountSettings.current">Current password</label>
-        <input id="current-password" type="password" autocomplete="current-password" maxlength="128">
+        <input id="current-password" type="password" autocomplete="current-password">
       </div>
       <div class="field">
         <label for="new-password" data-i18n="accountSettings.new">New password</label>
-        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+        <input id="new-password" type="password" autocomplete="new-password" minlength="8">
         <span class="help" data-i18n="account.passwordHelp"></span>
       </div>
       <div class="field">
         <label for="new-password-confirm" data-i18n="account.confirmPassword">Confirm password</label>
-        <input id="new-password-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+        <input id="new-password-confirm" type="password" autocomplete="new-password" minlength="8">
       </div>
       <button class="btn-primary btn-sm" onclick="changeAccountPassword()" data-i18n="accountSettings.change">Change password</button>
       <div class="hint" id="account-password-result" style="margin-top:10px"></div>
@@ -2522,7 +2522,7 @@ en: {
   'account.email': 'Email',
   'account.password': 'Password',
   'account.confirmPassword': 'Confirm password',
-  'account.passwordHelp': 'Use 12–128 characters with uppercase, lowercase, a number, and a symbol. Do not include your email name.',
+  'account.passwordHelp': 'Use at least 8 characters.',
   'account.create': 'Create owner account',
   'account.createMember': 'Create account',
   'account.signIn': 'Sign in',

@@ -11,14 +11,27 @@ import sys
 # Work around protobuf version conflicts in the base Conda environment.
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 
-# Load the .env file automatically.
+def _read_env(path: Path) -> dict[str, str]:
+    values = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                values.setdefault(key.strip(), value.strip())
+    return values
+
+
 _env_file = Path(__file__).parent / ".env"
-if _env_file.exists():
-    for _line in _env_file.read_text(encoding="utf-8").splitlines():
-        _line = _line.strip()
-        if _line and not _line.startswith("#") and "=" in _line:
-            _k, _v = _line.split("=", 1)
-            os.environ.setdefault(_k.strip(), _v.strip())
+_defaults = _read_env(_env_file)
+HOSTED: bool = os.environ.get("HOSTED", _defaults.get("HOSTED", "0")) in ("1", "true", "True", "yes")
+if not HOSTED:
+    _local_url = _read_env(_env_file.with_name(".env.local")).get("PUBLIC_APP_URL")
+    if _local_url:
+        os.environ.setdefault("PUBLIC_APP_URL", _local_url)
+for _key, _value in _defaults.items():
+    os.environ.setdefault(_key, _value)
+del _defaults
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -320,11 +333,6 @@ RUNNER_MAX_FIX_ATTEMPTS: int = int(os.environ.get("RUNNER_MAX_FIX_ATTEMPTS", "3"
 # able to fetch and run packages; requirement lines that are URLs, paths or
 # pip options are refused either way (agents/experiment_runner.py).
 RUNNER_ALLOW_PIP: bool = os.environ.get("RUNNER_ALLOW_PIP", "1") not in ("0", "false", "False")
-
-# Whether this copy is serving other people over the internet. It changes
-# nothing about how research is done; it decides what the server is allowed to
-# do on their behalf.
-HOSTED: bool = os.environ.get("HOSTED", "0") in ("1", "true", "True", "yes")
 
 # Whether the server may execute code that a model wrote. On your own machine
 # that is the point of the tool. On a shared server it is remote code execution

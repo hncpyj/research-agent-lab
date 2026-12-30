@@ -509,6 +509,11 @@ class SessionRunner:
             self.emit("error", {"message": f"Unknown session status {status!r}; not resuming."})
             return
 
+        if status == "papers_collected" and not self._load_papers(note_db):
+            status = "started"
+            note_db.update_session(self.session_id, status=status)
+            self.emit("log", {"message": "Previous collection was empty; retrying Paper Collection."})
+
         def needed(req: str) -> bool:
             return STATUS_ORDER.index(status) < STATUS_ORDER.index(req)
 
@@ -549,8 +554,9 @@ class SessionRunner:
             papers = bugfix.wrap("Phase 1: Paper Collection",
                                  self._phase_paper_collection,
                                  clean_topic, note_db, api_model, qc)
-            note_db.update_session(self.session_id, status="papers_collected")
-            self.emit("phase_done", {"phase": 1, "name": "Paper Collection"})
+            if papers:
+                note_db.update_session(self.session_id, status="papers_collected")
+                self.emit("phase_done", {"phase": 1, "name": "Paper Collection"})
         else:
             papers = self._load_papers(note_db)
             self.emit("phase_skip", {"phase": 1, "name": "Paper Collection"})

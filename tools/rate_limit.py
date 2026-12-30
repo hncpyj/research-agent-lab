@@ -116,6 +116,8 @@ class RateLimiter:
                     (source,),
                 ).fetchone()
                 next_allowed, blocked_until, reason = row if row else (0.0, 0.0, "")
+                next_allowed = float(next_allowed)
+                blocked_until = float(blocked_until)
                 now = self._now()
                 if blocked_until > now:
                     conn.execute("ROLLBACK")
@@ -166,7 +168,7 @@ class RateLimiter:
             ).fetchone()
         finally:
             conn.close()
-        until = row[0] if row else 0.0
+        until = float(row[0]) if row else 0.0
         return until if until > self._now() else 0.0
 
 

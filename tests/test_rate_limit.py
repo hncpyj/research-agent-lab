@@ -156,3 +156,24 @@ def test_arxiv_search_uses_no_library_retries_and_blocks_on_503(tmp_dir):
 
     assert seen_clients[0]["num_retries"] == 0
     assert rl.blocked_until("arxiv") > clock.t
+
+
+def test_legacy_text_timestamps_preserve_pacing_and_blocks(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE source_access (source TEXT PRIMARY KEY, "
+                     "next_allowed_at TEXT DEFAULT '0', blocked_until TEXT DEFAULT '0', "
+                     "block_reason TEXT DEFAULT '')")
+        conn.execute("INSERT INTO source_access VALUES (?, ?, ?, ?)",
+                     ("crossref", "1000025", "0", ""))
+        conn.execute("INSERT INTO source_access VALUES (?, ?, ?, ?)",
+                     ("arxiv", "0", "2000000", "HTTP 429"))
+    clock = _Clock()
+    rl = RateLimiter(path, now=clock.now, sleep=clock.sleep)
+    rl.acquire("crossref")
+    assert clock.slept == [25.0]
+    assert rl.blocked_until("arxiv") == 2_000_000.0
+    with pytest.raises(SourceBlocked):
+        rl.acquire("arxiv")

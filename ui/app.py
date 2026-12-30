@@ -1430,14 +1430,12 @@ async def account_logout():
 async def account_me(request: Request):
     """Who is signed in, and whether this server uses accounts at all."""
     from memory import account_email
-    from memory.accounts import MAX_PASSWORD, MIN_PASSWORD, accounts_exist
+    from memory.accounts import MIN_PASSWORD, accounts_exist
 
     user = _current_user(request)
     return {"accounts": accounts_exist(), "signup_open": bool(config.ALLOW_SIGNUP),
             "email_configured": account_email.configured(),
-            "password_policy": {"min_length": MIN_PASSWORD, "max_length": MAX_PASSWORD,
-                                "lowercase": True, "uppercase": True,
-                                "number": True, "symbol": True},
+            "password_policy": {"min_length": MIN_PASSWORD},
             "user": user.as_dict() if user else None}
 
 

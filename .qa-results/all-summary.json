@@ -1,0 +1,11 @@
+{
+  "deps": 0,
+  "lint": 0,
+  "typecheck": 0,
+  "build": 0,
+  "dev": 0,
+  "smoke": 0,
+  "regression": 1,
+  "performance": 0,
+  "e2e": 0
+}

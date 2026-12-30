@@ -1,0 +1,3 @@
+target-version = "py312"
+[lint]
+select = ["E9", "F821", "F822", "F823"]

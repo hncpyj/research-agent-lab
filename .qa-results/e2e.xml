@@ -1,12 +1,12 @@
-<testsuites id="" name="" tests="4" failures="0" skipped="0" errors="0" time="4.274343">
-<testsuite name="core.spec.ts" timestamp="2026-12-03T15:35:02.712Z" hostname="" tests="4" failures="0" skipped="0" time="2.452" errors="0">
-<testcase name="production public site renders without browser errors" classname="core.spec.ts" time="0.24">
+<testsuites id="" name="" tests="4" failures="0" skipped="0" errors="0" time="2.958199">
+<testsuite name="core.spec.ts" timestamp="2027-01-01T16:28:21.993Z" hostname="" tests="4" failures="0" skipped="0" time="1.335" errors="0">
+<testcase name="production public site renders without browser errors" classname="core.spec.ts" time="0.099">
 </testcase>
-<testcase name="sign in, refresh, inspect billing, sign out" classname="core.spec.ts" time="0.888">
+<testcase name="sign in, refresh, inspect billing, sign out" classname="core.spec.ts" time="0.732">
 </testcase>
-<testcase name="wrong password is refused in the browser" classname="core.spec.ts" time="0.608">
+<testcase name="wrong password is refused in the browser" classname="core.spec.ts" time="0.149">
 </testcase>
-<testcase name="signup, verification, token replay and cross-user isolation" classname="core.spec.ts" time="0.716">
+<testcase name="signup, verification, token replay and cross-user isolation" classname="core.spec.ts" time="0.355">
 </testcase>
 </testsuite>
 </testsuites>

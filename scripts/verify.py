@@ -27,13 +27,14 @@ def main():
         "e2e": ["pnpm", "--dir", "web", "test:e2e"],
     }
     for name in ("smoke", "unit", "integration", "regression", "performance"):
-        checks[name] = [py, "-m", "pytest", "-q", "-m", f"({SAFE}) and {name}",
+        checks[name] = [py, "-m", "pytest", "-q", "-m", f"({SAFE}) and not performance" if name == "regression" else f"({SAFE}) and {name}",
                         f"--junitxml={REPORTS / (name + '.xml')}"]
     checks["regression"] += ["--cov=agents", "--cov=memory", "--cov=models", "--cov=tools", "--cov=ui", "--cov=config", "--cov=router", "--cov-report=term", f"--cov-report=xml:{REPORTS / 'coverage.xml'}"]
     names = ["deps", "lint", "typecheck", "build", "dev", "smoke", "regression", "performance", "e2e"] if args.check == "all" else [args.check]
     results = {}
     with tempfile.TemporaryDirectory(prefix="ral-qa-") as folder:
         env = os.environ.copy()
+        env["RUNNER_PYTHON"] = py
         for key in list(env):
             if any(word in key for word in ("API_KEY", "SMTP_", "RESEND_", "OPENREVIEW_")):
                 env.pop(key)

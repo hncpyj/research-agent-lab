@@ -87,7 +87,7 @@ def culprit(text: str, root: Path | str) -> Frame | None:
     ours = []
     for frame in frames(text):
         try:
-            path = Path(frame.file).resolve()
+            path = Path(frame.file.replace("\\", "/")).resolve()
         except (OSError, ValueError):
             continue
         if path.is_relative_to(root) and "site-packages" not in path.parts:

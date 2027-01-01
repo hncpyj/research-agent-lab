@@ -4,17 +4,42 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+if os.environ.get("RAL_POSTGRES_TESTS") != "1":
+    pytest.skip("Opt-in disposable PostgreSQL design tests", allow_module_level=True)
+
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from tests.test_postgres_integration import postgres
+@pytest.fixture
+def postgres():
+    package = pytest.importorskip("embedded_postgres")
+    with tempfile.TemporaryDirectory(prefix="ralpg-", dir="/private/tmp" if Path("/private/tmp").exists() else None) as folder:
+        root = Path(folder)
+        data = root / "db"
+        binaries = Path(package.__file__).parent / "pginstall" / "bin"
+        subprocess.run([str(binaries / "initdb"), "-D", str(data), "-U", "postgres", "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8"], check=True, capture_output=True, timeout=30)
+        started = False
+        engine = None
+        try:
+            subprocess.run([str(binaries / "pg_ctl"), "-D", str(data), "-l", str(root / "server.log"), "-o", f"-k {folder} -c listen_addresses=''", "-w", "start"], check=True, capture_output=True, timeout=30)
+            started = True
+            engine = create_engine("postgresql+psycopg://postgres@/postgres", connect_args={"host": folder}, hide_parameters=True)
+            engine._ral_test_socket = folder
+            yield engine
+        finally:
+            if engine is not None:
+                engine.dispose()
+            if started:
+                subprocess.run([str(binaries / "pg_ctl"), "-D", str(data), "-m", "immediate", "-w", "stop"], check=True, capture_output=True, timeout=30)
 
-pytestmark = pytest.mark.skipif(os.environ.get("RAL_POSTGRES_TESTS") != "1", reason="Opt-in disposable PostgreSQL design tests")
+
 SQL = Path(__file__).resolve().parents[1] / "docs/db/commercial_schema.sql"
 
 

@@ -289,6 +289,38 @@ def test_a_private_server_stops_taking_new_accounts(client, monkeypatch):
 
 # --- the part that must not be wrong -------------------------------------------------
 
+def test_experiment_draft_access_version_and_stale_inputs(client, monkeypatch):
+    from agents import experiment_draft as drafts
+    import ui.app as app
+
+    _signup(client, "author@example.com")
+    sid = _new_session(client, "Private research question")
+    url = f"/api/sessions/{sid}"
+    download = url + "/experiment-draft.zip?version="
+    starts = []
+    def start(session_id, db, only, run_id):
+        starts.append((session_id, only, run_id))
+        return True
+    monkeypatch.setattr(app, "_start_runner", start)
+    assert client.post(url + "/run/experiment_draft").json()["started"]
+    assert starts[0][:2] == (sid, "experiment_draft")
+    assert client.get(download + "1").status_code == 404
+    db = NoteDB()
+    saved = {"input_hash": drafts._fingerprint(drafts._brief(db, sid, {})),
+             "files": {name: "fixture" for name in drafts._FILES}}
+    db.save_artifact(sid, drafts.STAGE, saved, "awaiting_approval")
+    assert client.get(download + "1").content.startswith(b"PK")
+    assert client.get(download + "2").status_code == 409
+    db.save_hypothesis(sid, "New hypothesis")
+    assert client.get(url).json()["artifacts"][drafts.STAGE]["stale"]
+    assert client.get(download + "1").status_code == 409
+    client.post("/api/auth/logout")
+    _signup(client, "someone@example.com")
+    assert client.get(download + "1").status_code == 404
+    assert client.post(url + "/run/experiment_draft").status_code == 404
+    assert len(starts) == 1
+
+
 def test_one_account_cannot_reach_another_accounts_research(client):
     _signup(client, "alice@example.com")
     alice_session = _new_session(client, "alice's study")

@@ -40,7 +40,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ui_app, "SessionRunner", _NoRunner)
     monkeypatch.setattr(ui_app, "_start_runner",
-                        lambda sid, db, only=None: bool(started.append({"session": sid, "only": only}) or True))
+                        lambda sid, db, only=None, run_id="": bool(started.append({"session": sid, "only": only}) or True))
     client = TestClient(ui_app.app)
     client.started = started
     return client

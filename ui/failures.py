@@ -41,6 +41,9 @@ def describe(exc: BaseException) -> Failure:
     name = type(exc).__name__
     detail = f"{name}: {exc}"
 
+    if name == "DraftError":
+        return Failure(kind="experiment_draft", title="Could not finish the experiment draft",
+                       message=str(exc), detail=detail)
     if name == "ControlBoundaryBlocked":
         stage = getattr(exc, "stage", "Study control")
         kinds = {

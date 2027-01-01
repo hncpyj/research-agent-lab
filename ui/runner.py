@@ -300,6 +300,12 @@ class SessionRunner:
         outcome, reason = "completed", ""
         try:
             self._run()
+        except InterruptedError as exc:
+            if self._stop_flag.is_set():
+                outcome, reason = "cancelled", "stopped by the user"
+            else:
+                outcome, reason = "failed_system", str(exc)
+                self.emit("error", {"message": reason})
         except Exception as exc:
             from models.api_model import InferenceUnavailable, ModelAPIDisabled
             if isinstance(exc, InferenceUnavailable):
@@ -471,6 +477,16 @@ class SessionRunner:
             return
         if self.topic is None:
             self.topic = session["topic"]
+
+        if self.only == "experiment_draft":
+            from agents.experiment_draft import generate
+            self.emit("phase_start", {"phase": 5, "name": "Custom experiment design"})
+            hypotheses = note_db.get_hypotheses(self.session_id)
+            selected = max(hypotheses, key=lambda h: h.get("feasibility_score") or 0, default={})
+            draft = generate(note_db, self.session_id, selected, api_model, regenerate=True,
+                             log=self._draft_log, check_stop=self._check_draft_stop)
+            self._draft_ready(draft)
+            return
 
         status = session["status"]
 
@@ -687,9 +703,11 @@ class SessionRunner:
         if check_stop() or finished_requested_stage(): return
         if needed("code_generated"):
             self.emit("phase_start", {"phase": 5, "name": "Experiment Code Generation"})
-            bugfix.wrap("Phase 5: Experiment Code Generation",
-                        self._phase_experiment_code,
-                        note_db, api_model)
+            draft = bugfix.wrap("Phase 5: Experiment Code Generation",
+                                self._phase_experiment_code, note_db, api_model)
+            if draft is not None:
+                self._draft_ready(draft)
+                return
             note_db.update_session(self.session_id, status="code_generated")
             self.emit("phase_done", {"phase": 5, "name": "Experiment Code Generation"})
         else:
@@ -940,6 +958,19 @@ class SessionRunner:
         )
         agent.run(research_question=rq, papers=papers, session_id=self.session_id)
 
+    def _draft_log(self, message):
+        self.emit("log", {"message": message})
+
+    def _check_draft_stop(self):
+        if self._stop_flag.is_set():
+            raise InterruptedError("Experiment drafting stopped.")
+
+    def _draft_ready(self, draft):
+        # A draft is not an approved package. Leave the verified run state intact.
+        self.emit("phase_done", {"phase": 5, "name": "Experiment draft saved"})
+        self.emit("experiment_draft", {"message": "Open Code to review the draft. No experiment was run.",
+                                       "input_hash": draft["input_hash"]})
+
     def _phase_experiment_code(self, note_db, api_model):
         """
         Phase 5 without interactive input().
@@ -1000,7 +1031,12 @@ class SessionRunner:
             hypothesis=selected,
             skip_paths=existing_paths,
             session_id=self.session_id,
+            allow_draft=True,
+            log=self._draft_log,
+            check_stop=self._check_draft_stop,
         )
+        if agent.draft is not None:
+            return agent.draft
 
         hypothesis_dir = config.session_experiment_dir(self.session_id)
         if not agent._protocol_first_built:

@@ -79,6 +79,7 @@ class OllamaModel:
         temperature: float = 0.2,
         stop: list[str] | None = None,
         num_ctx: int | None = None,
+        json_output: bool = False,
     ) -> str:
         """Send a chat-completion request to Ollama and return the reply."""
         if not num_ctx:
@@ -100,6 +101,8 @@ class OllamaModel:
                 "num_ctx": num_ctx,
             },
         }
+        if json_output:
+            payload["format"] = "json"
         if stop:
             payload["options"]["stop"] = stop
 

@@ -36,6 +36,7 @@ class TaskType(Enum):
     NOVELTY_CHECK        = auto()   # assess novelty vs. prior work
     PAPER_WRITING        = auto()   # draft introduction / abstract
     CODE_GENERATION      = auto()   # generate experiment implementation code
+    DRAFT_DESIGN_JSON    = auto()   # structured experiment design for custom code
     ERROR_FIXING         = auto()   # fix runtime errors in generated experiment code
 
 
@@ -61,6 +62,7 @@ TASK_ROUTING: dict[TaskType, Route] = {
     TaskType.NOVELTY_CHECK:         Route.API,
     TaskType.PAPER_WRITING:         Route.API,
     TaskType.CODE_GENERATION:       Route.API,
+    TaskType.DRAFT_DESIGN_JSON:     Route.API,
     TaskType.ERROR_FIXING:          Route.API,
 }
 

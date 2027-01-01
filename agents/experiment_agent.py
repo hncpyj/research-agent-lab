@@ -1245,6 +1245,7 @@ class ExperimentAgent:
         self._last_domain: str | None = None  # set by _generate_all_files
         self._last_spec = None                # the ExperimentSpec this run was built from
         self._protocol_first_built = False
+        self.draft = None
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -1294,7 +1295,13 @@ class ExperimentAgent:
             hypothesis=selected,
             skip_paths=existing_paths,
             session_id=session_id,
+            allow_draft=True,
         )
+        if self.draft is not None:
+            from agents.experiment_draft import export_local
+            target = export_local(self.draft, self._exp_base / session_id / "drafts")
+            console.print(f"Review the generated draft before use: {target}. No experiment was executed.")
+            return generated
 
         for r in existing:
             generated.setdefault(r["file_path"], r["file_content"])
@@ -1368,12 +1375,24 @@ class ExperimentAgent:
         hypothesis: dict,
         skip_paths: set[str],
         session_id: str | None = None,
+        *,
+        allow_draft: bool = False,
+        log=print,
+        check_stop=lambda: None,
     ) -> dict[str, str]:
         """
         Select domain-appropriate file specs (A) and a real dataset (B),
         then call the API once per file.
         Returns {file_path: content}.
         """
+        self.draft = None
+
+        def draft_files():
+            from agents.experiment_draft import generate
+            self.draft = generate(self._ndb, session_id, hypothesis, self._api,
+                                  log=log, check_stop=check_stop)
+            return self.draft["files"]
+
         design_json = json.dumps(
             hypothesis.get("experiment_design") or {}, indent=2
         )
@@ -1398,8 +1417,14 @@ class ExperimentAgent:
             if session_id:
                 session = self._ndb.get_session(session_id) or {}
                 research_question = session.get("research_question") or ""
-            spec = build_spec(content, hypothesis.get("experiment_design") or {},
-                              research_question)
+            try:
+                spec = build_spec(content, hypothesis.get("experiment_design") or {},
+                                  research_question)
+            except UnsupportedExperimentError:
+                if allow_draft and session_id:
+                    log("No fixed scaffold fits. Designing a custom experiment for review.")
+                    return draft_files()
+                raise
             spec.validate()
             domain = scaffold_by_id(spec.scaffold_id)
         except UnsupportedExperimentError as exc:
@@ -1498,6 +1523,9 @@ class ExperimentAgent:
                     f"metrics={', '.join(ds.metrics[:2])})[/]"
                 )
             except DatasetUnresolved as exc:
+                if allow_draft and session_id:
+                    log("No matching benchmark. Designing a draft with explicit data requirements.")
+                    return draft_files()
                 # Not knowing which data to use is a reason to stop, not a reason
                 # to pick one. Which data an experiment runs on *is* the experiment.
                 if deg:

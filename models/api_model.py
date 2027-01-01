@@ -397,6 +397,8 @@ class APIModel:
         prompt_estimate = (len(prompt) + len(system)) // 3  # conservative chars-per-token
         wanted = max_tokens or config.LOCAL_MAX_TOKENS
         kwargs = {}
+        if isinstance(self._local_model, OllamaModel) and task_name == TaskType.DRAFT_DESIGN_JSON.name:
+            kwargs["json_output"] = True
         from tools import app_settings
         num_ctx = app_settings.local_num_ctx()      # the settings page can change it
         if isinstance(self._local_model, OllamaModel) and prompt_estimate + min(wanted, 2048) + 256 > num_ctx:

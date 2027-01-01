@@ -173,11 +173,12 @@ def test_a_crashed_run_clears_its_row_too(db, monkeypatch):
 
     store, sid = _a_session()
     runner = runner_module.SessionRunner(session_id=sid, topic="t")
+    # Inject the failure before starting. A real pipeline could outlive the test database.
+    monkeypatch.setattr(runner, "_run", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     runner.start()
     runner._thread.join(timeout=10)
-    monkeypatch.setattr(runner, "_run", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-    runner._safe_run()
 
+    assert not runner.is_alive()
     assert runs.get(sid) is None
 
 

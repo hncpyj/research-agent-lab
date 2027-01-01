@@ -188,7 +188,8 @@ class Orchestrator:
 
         # ---- Phase 5: Experiment code generation ----
         if _phase_needed("code_generated"):
-            self._run_experiment_generation(session_id)
+            if not self._run_experiment_generation(session_id):
+                return
         else:
             console.print(
                 "[cyan]Skipping experiment generation[/] (already done)"
@@ -337,7 +338,7 @@ class Orchestrator:
         self._note_db.update_session(session_id, status="hypotheses_generated")
         return result
 
-    def _run_experiment_generation(self, session_id: str) -> None:
+    def _run_experiment_generation(self, session_id: str) -> bool:
         """Phase 5: generate experiment code for a selected hypothesis."""
         agent = ExperimentAgent(
             api_model=self._api_model,
@@ -345,8 +346,11 @@ class Orchestrator:
             experiments_base_dir=config.EXPERIMENTS_DIR,
         )
         agent.run(session_id=session_id)
+        if agent.draft is not None:
+            return False
         self._note_db.update_session(session_id, status="code_generated")
         self._run_pre_execution_check(session_id)
+        return True
 
     def _run_pre_execution_check(self, session_id: str) -> None:
         """

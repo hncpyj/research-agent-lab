@@ -1767,6 +1767,12 @@ async def get_session(session_id: str):
     # What this session cost — not the all-time total, which is on the dashboard.
     from tools.cost_tracker import CostTracker
     spend = CostTracker().session_cost(session_id)
+    artifacts = {a["stage"]: {"version": a["version"], "status": a["status"], "approved": a["approved"],
+                              "content": a["content"]} for a in db.list_artifacts(session_id)}
+    if "experiment_draft" in artifacts:
+        from agents.experiment_draft import is_current
+        draft = artifacts["experiment_draft"]
+        draft["stale"] = not is_current(db, session_id, draft["content"])
 
     return _sanitize_json({
         "session": session,
@@ -1791,8 +1797,7 @@ async def get_session(session_id: str):
         "quality_review": _load_json_field(session, "quality_review"),
         "report": _load_json_field(session, "report"),
         "gap_validation": _load_json_field(session, "gap_validation"),
-        "artifacts": {a["stage"]: {"version": a["version"], "status": a["status"], "approved": a["approved"],
-                                   "content": a["content"]} for a in db.list_artifacts(session_id)},
+        "artifacts": artifacts,
         "waiting_step": _runners[session_id].waiting_step if session_id in _runners else None,
         "interrupted": _interrupted_marker(session_id),
     })
@@ -2187,7 +2192,7 @@ def _release_run(run_id: str, outcome: str, reason: str = "") -> None:
     quota.settle(run_id, outcome, reason)
 
 
-def _start_runner(session_id: str, db: NoteDB, only: str | None = None) -> bool:
+def _start_runner(session_id: str, db: NoteDB, only: str | None = None, run_id: str = "") -> bool:
     """
     Start the pipeline for a session that has no live runner. With `only`, it
     runs that one stage and stops. Returns True if it started.
@@ -2212,6 +2217,7 @@ def _start_runner(session_id: str, db: NoteDB, only: str | None = None) -> bool:
         model_name=model_name,
         only=only,
     )
+    runner.run_id = run_id
     _runners[session_id] = runner
     runner.start()
     return True
@@ -2244,6 +2250,20 @@ async def session_stages(session_id: str):
             "waiting_step": runner.waiting_step if runner else None}
 
 
+@app.get("/api/sessions/{session_id}/experiment-draft.zip")
+def download_experiment_draft(session_id: str, version: int):
+    from agents.experiment_draft import STAGE, archive, is_current
+
+    db = NoteDB()
+    saved = db.get_artifact(session_id, STAGE)
+    if not saved:
+        raise HTTPException(status_code=404, detail="No draft for this session.")
+    if version != saved["version"] or not is_current(db, session_id, saved["content"]):
+        raise HTTPException(status_code=409, detail="Inputs changed. Generate a new draft.")
+    return Response(archive(saved["content"]), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="experiment-draft.zip"'})
+
+
 @app.post("/api/sessions/{session_id}/run/{stage}")
 async def run_one_stage(session_id: str, stage: str, request: Request):
     """
@@ -2256,20 +2276,22 @@ async def run_one_stage(session_id: str, stage: str, request: Request):
     db = NoteDB()
     if not db.get_session(session_id):
         raise HTTPException(status_code=404, detail="Session not found")
-    if stage not in BY_KEY:
+    if stage != "experiment_draft" and stage not in BY_KEY:
         raise HTTPException(status_code=400,
                             detail=f"Unknown stage. Known stages: {', '.join(BY_KEY)}")
-    missing = blocking(db, session_id, stage)
+    missing = [] if stage == "experiment_draft" else blocking(db, session_id, stage)
     if missing:
         raise HTTPException(status_code=409, detail="This stage cannot run yet: " + "; ".join(missing))
     runner = _runners.get(session_id)
     if runner and runner.is_alive():
         raise HTTPException(status_code=409, detail="This session is already running.")
     run_id = _claim_run(_require_user(request), session_id, stage=stage)
-    started = _start_runner(session_id, db, only=stage)
-    if started:
-        _runners[session_id].run_id = run_id
-    else:
+    try:
+        started = _start_runner(session_id, db, only=stage, run_id=run_id)
+    except Exception:
+        _release_run(run_id, "failed_system", "the runner failed to start")
+        raise
+    if not started:
         _release_run(run_id, "cancelled", "the runner did not start")
     return {"status": "ok", "stage": stage, "started": started}
 

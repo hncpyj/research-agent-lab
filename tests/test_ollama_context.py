@@ -40,6 +40,16 @@ def test_num_ctx_is_sent_with_every_request():
     assert captured[0]["options"]["num_ctx"] == config.OLLAMA_NUM_CTX
 
 
+def test_json_mode_does_not_leak_into_following_source_request():
+    captured = []
+    with patch.object(ollama_model.urllib.request, "urlopen", _fake_response(100, captured)):
+        model = _model()
+        model.generate("design", json_output=True)
+        model.generate("source")
+    assert captured[0]["format"] == "json"
+    assert "format" not in captured[1]
+
+
 def test_prompt_filling_the_context_window_raises_instead_of_answering():
     captured = []
     with patch.object(ollama_model.urllib.request, "urlopen",

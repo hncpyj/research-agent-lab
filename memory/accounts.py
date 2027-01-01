@@ -384,6 +384,12 @@ def _secret() -> bytes:
     return secret
 
 
+def google_bootstrap_signature(state_cookie: str) -> str:
+    """Bind first-owner approval to one short-lived Google sign-in attempt."""
+    payload = b"google-bootstrap:" + state_cookie.encode()
+    return hmac.new(_secret(), payload, hashlib.sha256).hexdigest()
+
+
 def issue_cookie(user: User, days: int = SESSION_DAYS) -> str:
     """A signed 'this is who you are, until then' string."""
     expires = int(time.time()) + days * 86400

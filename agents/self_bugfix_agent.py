@@ -83,7 +83,8 @@ class SelfBugFixAgent:
                 # are not software bugs. Retrying a whole phase would only
                 # repeat requests (or the same deterministic failure).
                 from models.api_model import InferenceUnavailable
-                if isinstance(exc, InferenceUnavailable):
+                from agents.experiment_agent import UnsupportedExperimentError
+                if isinstance(exc, (InferenceUnavailable, UnsupportedExperimentError)):
                     raise
                 last_exc = exc
                 tb = traceback.format_exc()

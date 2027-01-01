@@ -12,7 +12,13 @@ paper/
 results/
 .pnpm-store/
 node_modules/
-web/
+web/*
+!web/package.json
+!web/pnpm-lock.yaml
+!web/vite.auth.config.ts
+!web/auth.html
+!web/src/
+ui/static/auth/
 tests/
 .git/
 .env

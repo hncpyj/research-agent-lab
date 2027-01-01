@@ -33,6 +33,14 @@ for _key, _value in _defaults.items():
     os.environ.setdefault(_key, _value)
 del _defaults
 
+if not HOSTED and "SSL_CERT_FILE" not in os.environ:
+    import ssl
+
+    if not ssl.create_default_context().get_ca_certs():
+        import certifi
+
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -161,6 +169,14 @@ ALLOW_SIGNUP: bool = os.environ.get("ALLOW_SIGNUP", "0") not in ("0", "false", "
 # Hosted account email. Signup should remain closed until a sender is
 # configured. PUBLIC_APP_URL receives verification and password-reset links.
 PUBLIC_APP_URL: str = os.environ.get("PUBLIC_APP_URL", "http://127.0.0.1:8000").rstrip("/")
+GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET: str = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+
+
+def google_oauth_configured() -> bool:
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+
+
 SMTP_HOST: str = os.environ.get("SMTP_HOST", "").strip()
 SMTP_PORT: int = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USERNAME: str = os.environ.get("SMTP_USERNAME", "").strip()

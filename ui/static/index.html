@@ -3139,6 +3139,10 @@ async function startApp() {
     if (window.location.pathname === '/verify-email') { completeEmailVerification(); return; }
     if (window.location.pathname === '/reset-password') { showAccount('reset'); return; }
     if (window.location.pathname === '/forgot-password') { showAccount('forgot'); return; }
+    if (!accountEntryPath && !account.user) {
+      window.location.replace(account.accounts ? '/login' : '/signup');
+      return;
+    }
     if (!account.accounts) { showAccount('signup'); return; }
     if (!account.user) {
       const requestedSignup = window.location.pathname === '/signup';

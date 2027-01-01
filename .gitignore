@@ -100,3 +100,5 @@ node_modules/
 
 # Research records: keep the evidence, not the scratch workspaces
 research_logs/**/attempt_*/
+
+/ui/static/auth/

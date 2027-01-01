@@ -91,8 +91,8 @@ def describe(exc: BaseException) -> Failure:
         return Failure(
             kind="unsupported", title="No experiment could be built for this question",
             message="None of the available experiment templates fits this hypothesis. "
-                    "Generating one anyway would answer a different question. Narrowing "
-                    "the brief, or naming the data and method, usually resolves it.",
+                    "Using one anyway would answer a different question. For a data analysis, "
+                    "declare the dataset in the research brief so the pipeline can audit it.",
             detail=detail, can_retry=False)
 
     if name == "DatasetUnresolved":

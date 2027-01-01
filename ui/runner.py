@@ -167,6 +167,7 @@ class SessionRunner:
         only: Optional[str] = None,   # run this one stage (agents/stages.py) and stop
     ) -> None:
         self.session_id = session_id
+        self._keyword_model = None
         self.only = only
         # The place this run took in the plan's allowance, settled when it ends.
         self.run_id: str = ""
@@ -407,6 +408,7 @@ class SessionRunner:
             local_model = OllamaModel()
             local_model.load()
             api_model.set_local_model(local_model)
+            self._keyword_model = local_model
             self.emit("log", {
                 "message": f"Ollama '{local_model._resolved_model}' ready — API fallback active."
             })
@@ -421,6 +423,7 @@ class SessionRunner:
             local_model = LocalModel()
             local_model.load()
             api_model.set_local_model(local_model)
+            self._keyword_model = local_model
             self.emit("log", {"message": "Local GGUF model loaded — API fallback ready."})
             return True
         except Exception as gguf_exc:
@@ -803,7 +806,7 @@ class SessionRunner:
 
         agent = PaperCollectionAgent(
             local_model=None,
-            keyword_model=_APIKeywordModel(api_model) if config.HOSTED else None,
+            keyword_model=_APIKeywordModel(api_model) if config.HOSTED else self._keyword_model,
             embed_model=embed_model,
             vector_db=vector_db,
             note_db=note_db,

@@ -153,7 +153,7 @@ def test_google_respects_closed_signup_but_existing_users_can_still_sign_in(clie
     monkeypatch.setattr(google_oauth, "finish", lambda *args: identity)
     callback = "/api/auth/google/callback?state=test&code=test"
     refused = client.get(callback, follow_redirects=False)
-    assert refused.headers["location"].startswith("/login?error=")
+    assert refused.headers["location"] == "/login?google=closed"
     assert accounts.count_users() == 1
     assert client.get("/api/auth/me").json()["user"] is None
     identity.update(email="first@example.com", subject="first")
@@ -170,7 +170,7 @@ def test_google_owner_bootstrap_requires_configured_token(client, monkeypatch):
     callback = "/api/auth/google/callback?state=test&code=test"
     start = "/api/auth/google/start"
     assert client.get(start, follow_redirects=False).headers["location"] == "/login"
-    assert client.get(callback, follow_redirects=False).headers["location"].startswith("/login?error=")
+    assert client.get(callback, follow_redirects=False).headers["location"] == "/login?google=access"
     assert not accounts.accounts_exist()
     assert client.post("/api/login", json={"token": "bootstrap"}).status_code == 200
     assert client.get(start, follow_redirects=False).headers["location"] == "https://example.test/google"

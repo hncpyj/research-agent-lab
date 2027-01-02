@@ -185,6 +185,7 @@ def test_hosted_startup_does_not_print_the_access_token(monkeypatch, capsys):
     import uvicorn
 
     monkeypatch.setattr(config, "HOSTED", True)
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://example.invalid/research")
     monkeypatch.setattr(config, "UI_TOKEN", "never-print-this-token")
     monkeypatch.setattr(sys, "argv", ["run_ui.py", "--host", "0.0.0.0", "--no-browser"])
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)

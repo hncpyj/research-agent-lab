@@ -1,0 +1,22 @@
+<testsuites id="" name="" tests="8" failures="0" skipped="0" errors="0" time="5.678541">
+<testsuite name="account-switch.spec.ts" timestamp="2027-01-02T10:56:06.482Z" hostname="" tests="4" failures="0" skipped="0" time="2.169" errors="0">
+<testcase name="login page resumes an existing Google session" classname="account-switch.spec.ts" time="0.421">
+</testcase>
+<testcase name="password login with an existing Google cookie: absent@example.test" classname="account-switch.spec.ts" time="0.561">
+</testcase>
+<testcase name="password login with an existing Google cookie: owner@example.test" classname="account-switch.spec.ts" time="0.573">
+</testcase>
+<testcase name="sign out of Google and sign in with the password form" classname="account-switch.spec.ts" time="0.614">
+</testcase>
+</testsuite>
+<testsuite name="core.spec.ts" timestamp="2027-01-02T10:56:06.482Z" hostname="" tests="4" failures="0" skipped="0" time="1.862" errors="0">
+<testcase name="production public site renders without browser errors" classname="core.spec.ts" time="0.085">
+</testcase>
+<testcase name="sign in, refresh, inspect billing, sign out" classname="core.spec.ts" time="1.103">
+</testcase>
+<testcase name="wrong password is refused in the browser" classname="core.spec.ts" time="0.133">
+</testcase>
+<testcase name="signup, verification, token replay and cross-user isolation" classname="core.spec.ts" time="0.541">
+</testcase>
+</testsuite>
+</testsuites>

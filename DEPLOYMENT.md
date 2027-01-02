@@ -145,7 +145,7 @@ unique key is already present, so running it twice is safe.
 
 ```bash
 export DATABASE_URL='postgresql://USER:PASSWORD@ep-xxxx.REGION.aws.neon.tech/DBNAME?sslmode=require'   # direct, no -pooler
-python -m tools.migrate_to_postgres --source data/db/research.db
+HOSTED=1 python -m tools.migrate_to_postgres --source data/db/research.db
 ```
 
 It prints a per-table count of rows copied and rows skipped. Compare that

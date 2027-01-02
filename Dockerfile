@@ -1,12 +1,11 @@
-# The application: FastAPI, the single-page UI, and the research pipeline.
-#
-# The public site (web/) is not in here. It is static files and belongs on a
-# CDN; this image is the part that has to stay up for hours, hold websockets
-# open and write to a disk.
-#
-# Everything that must survive a deploy lives under DATA_DIR, which has to be a
-# mounted volume: the database, the backups, the key that decrypts stored API
-# keys. With no volume, a restart silently starts an empty product.
+FROM node:24-slim AS auth
+WORKDIR /web
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN npm install -g pnpm@10 && pnpm install --frozen-lockfile
+COPY web/auth.html web/vite.auth.config.ts ./
+COPY web/src ./src
+RUN pnpm build:auth
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -34,6 +33,7 @@ COPY memory ./memory
 COPY models ./models
 COPY tools ./tools
 COPY ui ./ui
+COPY --from=auth /ui/static/auth ./ui/static/auth
 COPY config.py router.py run_ui.py main.py ./
 COPY docker-entrypoint.sh /usr/local/bin/researchagentlab-entrypoint
 

@@ -185,3 +185,37 @@ def test_a_trailing_separator_does_not_become_an_empty_query_part(monkeypatch):
         assert expected in seen["url"], stored
         assert "&&" not in seen["url"], stored
         assert "?&" not in seen["url"], stored
+
+
+@pytest.mark.parametrize("hosted", ["0", "1"])
+def test_server_database_selection(hosted, tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("HOSTED", hosted)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example.invalid/research")
+    subprocess.run([sys.executable, "-c", """
+import config
+from memory import database
+assert database.using_postgres() == config.HOSTED
+if not config.HOSTED:
+    assert not config.DATABASE_URL
+    conn = database.connect()
+    assert not conn.postgres
+    conn.close()
+    assert config.SQLITE_PATH.exists()
+"""], check=True)
+
+
+def test_hosted_server_rejects_missing_database_url(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("HOSTED", "1")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "")
+    result = subprocess.run([sys.executable, "run_ui.py", "--no-browser"],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "requires a PostgreSQL DATABASE_URL" in result.stderr

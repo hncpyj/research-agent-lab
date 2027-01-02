@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.qa.json --noEmit",
+    "test:e2e": "pnpm build:auth && playwright test",
     "build": "vite build",
+    "build:auth": "vite build --config vite.auth.config.ts",
     "preview": "vite preview",
     "format": "oxfmt"
   },
@@ -15,6 +18,7 @@
     "react-router-dom": "^7.18.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

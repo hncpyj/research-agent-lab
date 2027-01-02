@@ -75,6 +75,12 @@ def test_an_unverified_google_address_cannot_reach_any_account(db):
 
 def test_a_verified_address_links_the_existing_password_account(db):
     existing = create_user("person@example.com", "Str0ng!Passw0rd", db_path=db)
+<<<<<<< HEAD
+=======
+    with pytest.raises(AccountError, match="Verify your existing"):
+        oauth.sign_in(oauth.GOOGLE, "sub-1", "person@example.com", True, db_path=db)
+    accounts.verify_email_token(accounts.issue_account_token(existing.user_id, "verify_email", db), db)
+>>>>>>> develop
     linked = oauth.sign_in(oauth.GOOGLE, "sub-1", "person@example.com", True, db_path=db)
     assert linked.user_id == existing.user_id
     assert accounts.count_users(db) == 1
@@ -202,3 +208,29 @@ def test_an_unverified_claim_is_carried_through_as_unverified(configured, monkey
     _, cookie = google_oauth.start()
     identity = _finish_with(cookie, monkeypatch, _claims(email_verified=False))
     assert identity["email_verified"] is False
+<<<<<<< HEAD
+=======
+
+
+def test_google_browser_session(db, configured, monkeypatch):
+    from fastapi.testclient import TestClient
+    from ui.app import app
+    from urllib.parse import parse_qs, urlsplit
+
+    monkeypatch.setattr(config, "UI_TOKEN", "")
+    client = TestClient(app, base_url="https://lab.example", follow_redirects=False)
+    assert client.get("/api/auth/me").json()["google_sign_in"]
+    start = client.get("/api/auth/google/start")
+    assert start.status_code == 303
+    state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+    monkeypatch.setattr(google_oauth, "_post", lambda *args: {"id_token": _id_token(_claims())})
+    callback = client.get("/api/auth/google/callback", params={"state": state, "code": "test"})
+    assert callback.headers["location"] == "/app"
+    assert client.get("/api/auth/me").json()["user"]["email"] == "person@example.com"
+    client.post("/api/auth/logout")
+    assert client.get("/api/auth/me").json()["user"] is None
+    assert client.get("/api/auth/google/callback?error=access_denied").headers["location"] == "/login?google=cancelled"
+    monkeypatch.setattr(config, "ALLOW_SIGNUP", False)
+    with pytest.raises(AccountError, match="not accepting"):
+        oauth.sign_in("google", "other", "other@example.com", True, db, allow_signup=False)
+>>>>>>> develop

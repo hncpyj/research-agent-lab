@@ -239,12 +239,16 @@ def test_spa_contains_owner_bootstrap_and_account_login_flow(client):
     assert client.get("/app/projects/example").status_code == 200
 
 
-def test_a_weak_password_or_bad_email_is_refused(client):
+def test_a_short_password_or_bad_email_is_refused(client):
     assert _signup(client, "not-an-email").status_code == 400
-    assert _signup(client, "a@example.com", "short").status_code == 400
-    assert _signup(client, "a@example.com", "x" * 129).status_code == 400
-    assert _signup(client, "a@example.com", "onlylowercase123!").status_code == 400
+    assert _signup(client, "a@example.com", "1234567").status_code == 400
     assert accounts.count_users() == 0
+
+
+def test_password_only_requires_eight_characters(client):
+    assert _signup(client, "a@example.com", "12345678").status_code == 200
+    accounts.validate_password("password", "password@example.com")
+    accounts.validate_password(" " + "x" * 129 + " ")
 
 
 def test_signup_attempts_are_rate_limited(client):

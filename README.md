@@ -444,8 +444,8 @@ Provider calls and local fallbacks are recorded with backend, token, timing, ret
 
 ## Data, privacy, and execution safety
 
-- Session state and versioned artifacts are stored in PostgreSQL when
-  `DATABASE_URL` is set. SQLite under `DATA_DIR` remains the local-development fallback.
+- Local runs use SQLite at `DATA_DIR/db/research.db` even when `DATABASE_URL` is set.
+  Hosted servers (`HOSTED=1`) require a PostgreSQL `DATABASE_URL`.
 - User-supplied provider keys stored by the application are encrypted at rest.
 - `.env`, local databases, raw experimental outputs, private notes, caches, and active run directories are excluded from version control.
 - Dataset downloads reject loopback and private-network targets.

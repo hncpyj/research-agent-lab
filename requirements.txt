@@ -1,4 +1,5 @@
 # Core
+certifi
 anthropic>=0.25.0
 openai>=1.30.0       # OpenAI, Gemini's OpenAI-compatible endpoint, and self-hosted servers
 arxiv>=2.1.0

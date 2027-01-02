@@ -37,16 +37,11 @@ logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "ra_user"
 SESSION_DAYS = 30
-MIN_PASSWORD = 12
-MAX_PASSWORD = 128
+MIN_PASSWORD = 8
 VERIFY_TOKEN_TTL_S = 24 * 60 * 60
 RESET_TOKEN_TTL_S = 30 * 60
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_COMMON_PASSWORDS = {
-    "password", "password123", "password123!", "qwerty123", "qwerty123!",
-    "letmein123", "welcome123", "admin123", "researchagentlab",
-}
 _DUMMY_PASSWORD_HASH: str | None = None
 
 
@@ -158,28 +153,8 @@ def _row_to_user(row) -> User:
 
 
 def validate_password(password: str, email: str = "") -> None:
-    """Reject weak or abusive password inputs before invoking scrypt."""
-    password = password or ""
-    if len(password) < MIN_PASSWORD:
+    if len(password or "") < MIN_PASSWORD:
         raise AccountError(f"Use at least {MIN_PASSWORD} characters.")
-    if len(password) > MAX_PASSWORD:
-        raise AccountError(f"Use no more than {MAX_PASSWORD} characters.")
-    if password != password.strip():
-        raise AccountError("Do not start or end the password with whitespace.")
-    if password.casefold() in _COMMON_PASSWORDS:
-        raise AccountError("Choose a less common password.")
-    requirements = (
-        (any(c.islower() for c in password), "a lowercase letter"),
-        (any(c.isupper() for c in password), "an uppercase letter"),
-        (any(c.isdigit() for c in password), "a number"),
-        (any(not c.isalnum() for c in password), "a symbol"),
-    )
-    missing = [label for present, label in requirements if not present]
-    if missing:
-        raise AccountError("Add " + ", ".join(missing) + ".")
-    local = (email or "").strip().lower().split("@", 1)[0]
-    if len(local) >= 3 and local in password.casefold():
-        raise AccountError("Do not include your email name in the password.")
 
 
 def accounts_exist(db_path: Path | None = None) -> bool:

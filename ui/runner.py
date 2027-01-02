@@ -167,6 +167,7 @@ class SessionRunner:
         only: Optional[str] = None,   # run this one stage (agents/stages.py) and stop
     ) -> None:
         self.session_id = session_id
+        self._keyword_model = None
         self.only = only
         # The place this run took in the plan's allowance, settled when it ends.
         self.run_id: str = ""
@@ -413,6 +414,7 @@ class SessionRunner:
             local_model = OllamaModel()
             local_model.load()
             api_model.set_local_model(local_model)
+            self._keyword_model = local_model
             self.emit("log", {
                 "message": f"Ollama '{local_model._resolved_model}' ready — API fallback active."
             })
@@ -427,6 +429,7 @@ class SessionRunner:
             local_model = LocalModel()
             local_model.load()
             api_model.set_local_model(local_model)
+            self._keyword_model = local_model
             self.emit("log", {"message": "Local GGUF model loaded — API fallback ready."})
             return True
         except Exception as gguf_exc:
@@ -525,6 +528,11 @@ class SessionRunner:
             self.emit("error", {"message": f"Unknown session status {status!r}; not resuming."})
             return
 
+        if status == "papers_collected" and not self._load_papers(note_db):
+            status = "started"
+            note_db.update_session(self.session_id, status=status)
+            self.emit("log", {"message": "Previous collection was empty; retrying Paper Collection."})
+
         def needed(req: str) -> bool:
             return STATUS_ORDER.index(status) < STATUS_ORDER.index(req)
 
@@ -565,8 +573,9 @@ class SessionRunner:
             papers = bugfix.wrap("Phase 1: Paper Collection",
                                  self._phase_paper_collection,
                                  clean_topic, note_db, api_model, qc)
-            note_db.update_session(self.session_id, status="papers_collected")
-            self.emit("phase_done", {"phase": 1, "name": "Paper Collection"})
+            if papers:
+                note_db.update_session(self.session_id, status="papers_collected")
+                self.emit("phase_done", {"phase": 1, "name": "Paper Collection"})
         else:
             papers = self._load_papers(note_db)
             self.emit("phase_skip", {"phase": 1, "name": "Paper Collection"})
@@ -815,7 +824,7 @@ class SessionRunner:
 
         agent = PaperCollectionAgent(
             local_model=None,
-            keyword_model=_APIKeywordModel(api_model) if config.HOSTED else None,
+            keyword_model=_APIKeywordModel(api_model) if config.HOSTED else self._keyword_model,
             embed_model=embed_model,
             vector_db=vector_db,
             note_db=note_db,

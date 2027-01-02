@@ -6,6 +6,8 @@ import OpenSource from './pages/public/OpenSource';
 import Pricing from './pages/public/Pricing';
 import Privacy from './pages/public/Privacy';
 import Terms from './pages/public/Terms';
+import { localAuth } from './config';
+import Login from './pages/auth/Login';
 import HostedAppRedirect from './pages/auth/HostedAppRedirect';
 
 export default function App() {
@@ -21,11 +23,11 @@ export default function App() {
         <Route path="/pricing" element={<Navigate to="/availability" replace />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
-        <Route path="/login" element={<HostedAppRedirect path="/login" />} />
-        <Route path="/signup" element={<HostedAppRedirect path="/signup" />} />
-        <Route path="/verify-email" element={<HostedAppRedirect path="/verify-email" />} />
-        <Route path="/forgot-password" element={<HostedAppRedirect path="/forgot-password" />} />
-        <Route path="/reset-password" element={<HostedAppRedirect path="/reset-password" />} />
+        <Route path="/login" element={localAuth ? <Login /> : <HostedAppRedirect path="/login" />} />
+        <Route path="/signup" element={localAuth ? <Login /> : <HostedAppRedirect path="/signup" />} />
+        <Route path="/verify-email" element={localAuth ? <Login /> : <HostedAppRedirect path="/verify-email" />} />
+        <Route path="/forgot-password" element={localAuth ? <Login /> : <HostedAppRedirect path="/forgot-password" />} />
+        <Route path="/reset-password" element={localAuth ? <Login /> : <HostedAppRedirect path="/reset-password" />} />
         <Route path="/app/*" element={<HostedAppRedirect path="/app" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

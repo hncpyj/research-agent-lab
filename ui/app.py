@@ -15,6 +15,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import urllib.parse
 import asyncio
 import json
 import logging
@@ -35,7 +36,7 @@ from memory.note_db import NoteDB
 from ui.runner import SessionRunner
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -994,12 +995,17 @@ async def environment(request: Request):
     }
 
 
-@app.get("/", include_in_schema=False)
 @app.get("/login", include_in_schema=False)
 @app.get("/signup", include_in_schema=False)
 @app.get("/verify-email", include_in_schema=False)
 @app.get("/forgot-password", include_in_schema=False)
 @app.get("/reset-password", include_in_schema=False)
+async def serve_auth():
+    page = _static_dir / "auth" / "auth.html"
+    return FileResponse(page if page.is_file() else _static_dir / "index.html")
+
+
+@app.get("/", include_in_schema=False)
 @app.get("/app", include_in_schema=False)
 @app.get("/app/{path:path}", include_in_schema=False)
 async def serve_spa():
@@ -1077,6 +1083,7 @@ _OPEN_PATHS = {
     "/", "/login", "/signup", "/verify-email", "/forgot-password",
     "/reset-password", "/app", "/favicon.ico", "/health",
     "/api/access/state", "/api/login", "/api/auth/login", "/api/auth/logout",
+    "/api/auth/google/start", "/api/auth/google/callback",
     "/api/auth/me", "/api/auth/verify",
     "/api/auth/google/start", "/api/auth/google/callback",
     "/api/auth/resend-verification", "/api/auth/password/forgot",
@@ -1310,6 +1317,79 @@ async def login(req: LoginRequest, request: Request):
 async def logout(request: Request):
     response = Response(content=json.dumps({"status": "ok"}), media_type="application/json")
     _clear_cookie(response, _TOKEN_COOKIE, request, samesite="strict")
+    return response
+
+
+@app.get("/api/auth/google/start", include_in_schema=False)
+def google_sign_in_start(request: Request):
+    """Send the browser to Google, keeping the state and PKCE verifier here."""
+    from memory import accounts, google_oauth
+    from ui.access import locked
+
+    target = urllib.parse.urlsplit(config.PUBLIC_APP_URL)
+    if (not config.HOSTED and target.hostname in {"localhost", "127.0.0.1"}
+            and request.url.hostname in {"localhost", "127.0.0.1"}
+            and request.url.hostname != target.hostname):
+        return RedirectResponse(config.PUBLIC_APP_URL + "/api/auth/google/start", status_code=303)
+    bootstrap = locked() and not accounts.accounts_exist()
+    if bootstrap and not _token_ok(_request_token(request)):
+        return RedirectResponse("/login", status_code=303)
+    try:
+        url, cookie = google_oauth.start()
+    except google_oauth.GoogleAuthError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    response = RedirectResponse(url, status_code=303)
+    # Google returns cross-site, so the Strict access cookie stays behind.
+    # Carry proof of approval in the Lax state cookie, never the access token.
+    if bootstrap:
+        cookie += "." + accounts.google_bootstrap_signature(cookie)
+    response.set_cookie(google_oauth.STATE_COOKIE, cookie, httponly=True, samesite="lax",
+                        secure=_over_https(request), max_age=google_oauth.STATE_TTL_S,
+                        path="/api/auth/google")
+    return response
+
+
+@app.get("/api/auth/google/callback", include_in_schema=False)
+def google_sign_in_callback(request: Request, code: str = "", state: str = "",
+                            error: str = ""):
+    """
+    Where Google returns. Signs the person in and lands them in the app.
+
+    Failures go back to the sign-in screen with a message rather than a JSON
+    error: whoever is here is looking at a browser page, not calling an API.
+    """
+    from memory import accounts, google_oauth, oauth
+
+    def _back(message: str) -> Response:
+        failed = RedirectResponse(
+            f"/login?google={message}", status_code=303)
+        failed.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google")
+        return failed
+
+    if error:
+        return _back("cancelled")
+    try:
+        cookie, _, proof = request.cookies.get(google_oauth.STATE_COOKIE, "").partition(".")
+        if not accounts.accounts_exist():
+            from ui.access import locked
+            if locked() and not (cookie and proof.isascii() and secrets.compare_digest(
+                    proof, accounts.google_bootstrap_signature(cookie))):
+                return _back("access")
+        identity = google_oauth.finish(code, state, cookie)
+        user = oauth.sign_in(oauth.GOOGLE, identity["subject"], identity["email"],
+                             identity["email_verified"], allow_signup=config.ALLOW_SIGNUP)
+    except (google_oauth.GoogleAuthError, accounts.AccountError) as exc:
+        logger.info("Google sign-in refused: %s", exc)
+        if isinstance(exc, accounts.AccountError):
+            if str(exc).startswith("Verify your existing"):
+                return _back("verify")
+            if str(exc) == "This server is not accepting new accounts.":
+                return _back("closed")
+        return _back("failed")
+
+    response = RedirectResponse("/app", status_code=303)
+    response.delete_cookie(google_oauth.STATE_COOKIE, path="/api/auth/google")
+    _set_account_cookie(response, user, request)
     return response
 
 
@@ -1574,14 +1654,12 @@ async def account_logout(request: Request):
 def account_me(request: Request):
     """Who is signed in, and whether this server uses accounts at all."""
     from memory import account_email
-    from memory.accounts import MAX_PASSWORD, MIN_PASSWORD
+    from memory.accounts import MIN_PASSWORD
 
     return {**_session_state(request), "signup_open": bool(config.ALLOW_SIGNUP),
             "hosted": config.HOSTED,
             "email_configured": account_email.configured(),
-            "password_policy": {"min_length": MIN_PASSWORD, "max_length": MAX_PASSWORD,
-                                "lowercase": True, "uppercase": True,
-                                "number": True, "symbol": True}}
+            "password_policy": {"min_length": MIN_PASSWORD}}
 
 
 @app.get("/api/access/tokens")

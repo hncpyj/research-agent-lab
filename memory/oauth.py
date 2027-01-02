@@ -24,18 +24,22 @@ import logging
 import uuid
 from pathlib import Path
 
-from memory import accounts, database
+import sqlite3
+
+from memory import accounts
 
 logger = logging.getLogger(__name__)
 
 GOOGLE = "google"
 
 
-def _connect(db_path: Path | None = None) -> database.ConnectionAdapter:
-    return database.prepare_connection(accounts._connect(db_path), _init_schema)
+def _connect(db_path: Path | None = None) -> sqlite3.Connection:
+    conn = accounts._connect(db_path)
+    _init_schema(conn)
+    return conn
 
 
-def _init_schema(conn: database.ConnectionAdapter) -> None:
+def _init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_identities (
@@ -80,30 +84,23 @@ def sign_in(provider: str, subject: str, email: str, email_verified: bool,
 
     conn = _connect(db_path)
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?",
-            (provider, subject)).fetchone()
+            "SELECT u.* FROM users u JOIN user_identities i ON u.user_id = i.user_id "
+            "WHERE i.provider = ? AND i.subject = ?", (provider, subject)).fetchone()
         if row is not None:
-            user = accounts.get_user(row["user_id"], db_path)
-            if user is None:                      # account removed under the identity
-                conn.execute("DELETE FROM user_identities WHERE provider = ? AND subject = ?",
-                             (provider, subject))
-                conn.commit()
-            else:
-                conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?",
-                             (accounts._now(), user.user_id))
-                conn.commit()
-                return user
+            conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?",
+                         (accounts._now(), row["user_id"]))
+            conn.commit()
+            return accounts._row_to_user(row)
 
         existing = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if existing is not None:
             user_id = existing["user_id"]
-            # The provider has verified this address, so the account is reachable
-            # even if its own verification was never completed.
-            conn.execute(
-                "UPDATE users SET last_login_at = ?, "
-                "email_verified_at = COALESCE(email_verified_at, ?) WHERE user_id = ?",
-                (accounts._now(), accounts._now(), user_id))
+            if not existing["email_verified_at"]:
+                raise accounts.AccountError("Verify your existing account by email before linking Google.")
+            conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?",
+                         (accounts._now(), user_id))
         else:
             first = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
             if not first and not allow_signup:
@@ -114,14 +111,14 @@ def sign_in(provider: str, subject: str, email: str, email_verified: bool,
                 "last_login_at, email_verified_at) VALUES (?, ?, '', ?, 'free', ?, ?, ?)",
                 (user_id, email, "owner" if first else "member",
                  accounts._now(), accounts._now(), accounts._now()))
-            if first and database.table_exists(conn, "research_sessions"):
+            if first:
                 try:
                     adopted = conn.execute(
                         "UPDATE research_sessions SET owner_id = ? "
                         "WHERE owner_id IS NULL OR owner_id = ''", (user_id,)).rowcount
                     if adopted:
                         logger.info("First account adopted %d existing sessions", adopted)
-                except database.operational_errors():
+                except sqlite3.OperationalError:
                     logger.debug("No research_sessions table yet; nothing to adopt.")
 
         conn.execute(

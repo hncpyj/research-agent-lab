@@ -55,6 +55,11 @@ def main():
 
     import config
 
+    if config.HOSTED:
+        from memory import database
+        if not database.using_postgres():
+            sys.exit("HOSTED=1 requires a PostgreSQL DATABASE_URL")
+
     # Non-local service binding requires a real access gate. A hosted service
     # may use account sessions instead of the legacy shared UI_TOKEN, but only
     # after an account already exists in its persistent database. This keeps a

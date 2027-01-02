@@ -1,6 +1,7 @@
 """Copy the existing SQLite application database into PostgreSQL.
 
 Usage:
+    set HOSTED=1
     set DATABASE_URL=postgresql://user:password@host:5432/research
     python -m tools.migrate_to_postgres --source data/db/research.db
 
@@ -64,7 +65,7 @@ def _initialize_target() -> None:
 def migrate(source_path: Path) -> dict[str, dict[str, int]]:
     if not database.using_postgres():
         raise database.DatabaseConfigurationError(
-            "Set DATABASE_URL to a postgresql:// URL before running this command."
+            "Set HOSTED=1 and DATABASE_URL to a postgresql:// URL before running this command."
         )
     source_path = source_path.resolve()
     if not source_path.is_file():
